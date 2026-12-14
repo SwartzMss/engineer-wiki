@@ -556,7 +556,7 @@ def test_create_deepquery_run_requires_explicit_authorization_and_worker_isolati
         "discover_skills",
         lambda: {"skills": [{"name": "wiki-deepquery", "status": "available"}]},
     )
-    client = _authenticated_client(tmp_path, monkeypatch, raw_source_ids=("source-code",))
+    client = _authenticated_client(tmp_path, monkeypatch, raw_source_ids=("source-code", "design-docs"))
     payload = {
         "contract_version": "1",
         "idempotency_key": "deepquery-api-001",
@@ -587,6 +587,7 @@ def test_create_deepquery_run_fails_closed_without_raw_source_authorization(tmp_
     _use_test_workspace(tmp_path, monkeypatch)
     (tmp_path / "knowledge/wiki").mkdir(parents=True)
     (tmp_path / "source-code").mkdir()
+    (tmp_path / "design-docs").mkdir()
     (tmp_path / "config.yaml").write_text(yaml.safe_dump({
         "schema_version": 1,
         "workspace_root": ".",
@@ -594,9 +595,10 @@ def test_create_deepquery_run_fails_closed_without_raw_source_authorization(tmp_
             "knowledge_base_id": "demo",
             "display_name": "Demo",
             "path": "knowledge/wiki",
-            "raw_sources": [{
-                "id": "source-code", "adapter": "filesystem", "location": "source-code",
-            }],
+            "raw_sources": [
+                {"id": "source-code", "adapter": "filesystem", "location": "source-code"},
+                {"id": "design-docs", "adapter": "filesystem", "location": "design-docs"},
+            ],
         }],
     }), encoding="utf-8")
     monkeypatch.setattr(
@@ -740,7 +742,7 @@ def test_deepquery_evidence_preview_returns_document_locator_metadata(tmp_path, 
         "operation": "deepquery",
         "execution_status": "completed",
         "query_result": {
-            "raw_sources": [{"source_id": "source-code"}],
+            "raw_sources": [{"source_id": "source-code"}, {"source_id": "design-docs"}],
             "citations": [{
                 "evidence_id": evidence_id,
                 "source_id": "design-docs",
