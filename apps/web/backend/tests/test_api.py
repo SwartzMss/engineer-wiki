@@ -496,7 +496,7 @@ def test_deepquery_status_endpoint_reports_explicit_source_authorization(tmp_pat
         lambda: {"skills": [{"name": "wiki-deepquery", "status": "available"}]},
     )
 
-    response = TestClient(app).get("/api/v1/knowledge-bases/demo/deepquery-status")
+    response = _authenticated_client(tmp_path, monkeypatch, raw_source_ids=("design-docs",)).get("/api/v1/knowledge-bases/demo/deepquery-status")
 
     assert response.status_code == 200
     body = response.json()
@@ -513,7 +513,7 @@ def test_deepquery_status_endpoint_rejects_unknown_knowledge_base(tmp_path, monk
         encoding="utf-8",
     )
 
-    response = TestClient(app).get("/api/v1/knowledge-bases/missing/deepquery-status")
+    response = _authenticated_client(tmp_path, monkeypatch).get("/api/v1/knowledge-bases/missing/deepquery-status")
 
     assert response.status_code == 404
 
@@ -546,8 +546,7 @@ def test_create_deepquery_run_requires_explicit_authorization_and_worker_isolati
         "discover_skills",
         lambda: {"skills": [{"name": "wiki-deepquery", "status": "available"}]},
     )
-    client = TestClient(app, base_url='https://testserver')
-    assert client.get('/api/v1/session').status_code == 200
+    client = _authenticated_client(tmp_path, monkeypatch, raw_source_ids=("source-code",))
     payload = {
         "contract_version": "1",
         "idempotency_key": "deepquery-api-001",
@@ -577,6 +576,7 @@ def test_create_deepquery_run_fails_closed_without_raw_source_authorization(tmp_
 
     _use_test_workspace(tmp_path, monkeypatch)
     (tmp_path / "knowledge/wiki").mkdir(parents=True)
+    (tmp_path / "source-code").mkdir()
     (tmp_path / "config.yaml").write_text(yaml.safe_dump({
         "schema_version": 1,
         "workspace_root": ".",
@@ -584,6 +584,9 @@ def test_create_deepquery_run_fails_closed_without_raw_source_authorization(tmp_
             "knowledge_base_id": "demo",
             "display_name": "Demo",
             "path": "knowledge/wiki",
+            "raw_sources": [{
+                "id": "source-code", "adapter": "filesystem", "location": "source-code",
+            }],
         }],
     }), encoding="utf-8")
     monkeypatch.setattr(
@@ -591,8 +594,7 @@ def test_create_deepquery_run_fails_closed_without_raw_source_authorization(tmp_
         "discover_skills",
         lambda: {"skills": [{"name": "wiki-deepquery", "status": "available"}]},
     )
-    client = TestClient(app, base_url="https://testserver")
-    assert client.get("/api/v1/session").status_code == 200
+    client = _authenticated_client(tmp_path, monkeypatch)
     response = client.post("/api/v1/runs", json={
         "contract_version": "1",
         "idempotency_key": "deepquery-api-002",
@@ -601,8 +603,8 @@ def test_create_deepquery_run_fails_closed_without_raw_source_authorization(tmp_
         "input": {"question": "分析启动流程", "snapshot_id": TestClient(app).get("/api/v1/knowledge-bases/demo/snapshot").json()["snapshot_id"]},
     })
 
-    assert response.status_code == 409
-    assert response.json()["detail"]["code"] == "DEEPQUERY_NOT_READY"
+    assert response.status_code == 403
+    assert response.json()["detail"]["permission"] == "raw.read"
 
 
 def test_deepquery_evidence_preview_returns_only_verified_stored_excerpt(tmp_path, monkeypatch):
