@@ -13,7 +13,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .run_store import RunStore, _timestamp
+from .run_store import RunStore, _PRINCIPAL_OWNER_EXPIRY, _timestamp
 
 _USERNAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{2,63}$")
 _MIN_PASSWORD_LENGTH = 12
@@ -106,6 +106,19 @@ class LocalAuthStore:
             "last_login_at": row["last_login_at"],
         }
 
+    @staticmethod
+    def _ensure_principal_owner(
+        connection: sqlite3.Connection, user_id: str, now: str,
+    ) -> str:
+        owner_id = "principal_" + user_id.removeprefix("user_")
+        connection.execute(
+            """INSERT OR IGNORE INTO browser_identities
+               (owner_id,token_hash,created_at,last_seen_at,expires_at,revoked_at)
+               VALUES (?,NULL,?,?,?,NULL)""",
+            (owner_id, now, now, _PRINCIPAL_OWNER_EXPIRY),
+        )
+        return owner_id
+
     def create_initial_admin(self, username: str, password: str, display_name: str | None = None) -> dict[str, Any]:
         request = LoginRequest(username=username, password=password)
         if len(password) < _MIN_PASSWORD_LENGTH:
@@ -133,6 +146,7 @@ class LocalAuthStore:
                 (user_id, request.username, username_key, display_name or request.username,
                  password_hash, now, now),
             )
+            self._ensure_principal_owner(connection, user_id, now)
             row = connection.execute("SELECT * FROM users WHERE user_id=?", (user_id,)).fetchone()
             return self._public_user(row)
 
@@ -162,6 +176,7 @@ class LocalAuthStore:
                    VALUES (?,?,?,?,?,0,1,?,?)""",
                 (user_id, request.username, username_key, name, password_hash, now, now),
             )
+            self._ensure_principal_owner(connection, user_id, now)
             row = connection.execute(
                 "SELECT * FROM users WHERE user_id=?", (user_id,)
             ).fetchone()
