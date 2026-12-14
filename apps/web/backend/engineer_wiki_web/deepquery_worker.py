@@ -613,6 +613,16 @@ class DeepQueryWorker:
         if source_id not in {source.id for source in authorized_kb.raw_sources}:
             raise QueryFailure(f"RAW_ACCESS_DENIED：当前账号没有 Raw Source {source_id} 的读取权限")
 
+    def require_result_raw_access(self, kb: KnowledgeBase, run_id: str, result: dict) -> None:
+        for collection_name in ("raw_sources", "citations"):
+            collection = result.get(collection_name, [])
+            if not isinstance(collection, list):
+                raise QueryFailure("历史 DeepQuery 结果缺少有效的 Raw Source 授权信息")
+            for item in collection:
+                if not isinstance(item, dict) or not isinstance(item.get("source_id"), str):
+                    raise QueryFailure("历史 DeepQuery 结果包含无效的 Raw Source 引用")
+                self.require_raw_source_access(kb, run_id, item["source_id"])
+
     def close(self):
         self.store.withdraw_deepquery_worker(self.worker_id)
 
@@ -671,6 +681,7 @@ class DeepQueryWorker:
                 parent_context = self.store.get_deepquery_parent_context(
                     parent_run_id, kb.knowledge_base_id, wiki["snapshot_id"],
                 )
+                self.require_result_raw_access(kb_config, run_id, parent_context["result"])
             prompt = make_deepquery_prompt(
                 request["input"]["question"], wiki["snapshot_id"], raw_manifest,
                 parent_context=parent_context,
@@ -775,6 +786,8 @@ class DeepQueryWorker:
             verified_citations = verify_deepquery_citations(
                 answer, raw_manifest, raw_view,
             )
+            for source in raw_manifest["sources"]:
+                self.require_raw_source_access(kb_config, run_id, source["id"])
             for citation in verified_citations:
                 self.require_raw_source_access(kb_config, run_id, citation["source_id"])
             if answer.outcome == "PASS" and not verified_citations:
