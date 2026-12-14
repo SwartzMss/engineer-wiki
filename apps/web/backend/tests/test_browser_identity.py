@@ -108,8 +108,8 @@ def test_deepquery_owner_chain_and_legacy_invisibility(tmp_path, monkeypatch):
     b, _ = _other(tmp_path, a)
     base = "/api/v1/knowledge-bases/demo"
     store = RunStore.for_workspace(tmp_path)
-    owner_a = a.get("/api/v1/auth/principal").json()["principal"]["principal_id"]
-    owner_b = b.get("/api/v1/auth/principal").json()["principal"]["principal_id"]
+    owner_a = a.get("/api/v1/auth/session").json()["user"]["user_id"]
+    owner_b = b.get("/api/v1/auth/session").json()["user"]["user_id"]
     assert owner_a != owner_b
 
     snap = a.get(base + "/snapshot").json()["snapshot_id"]
