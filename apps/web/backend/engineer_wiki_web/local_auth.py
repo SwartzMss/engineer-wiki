@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import secrets
 import sqlite3
@@ -39,6 +40,56 @@ class LoginRequest(BaseModel):
         if not _USERNAME_RE.fullmatch(normalized):
             raise ValueError("用户名必须为 3–64 位字母、数字、点、下划线或连字符")
         return normalized
+
+
+class CreateUserRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    username: str = Field(min_length=3, max_length=64)
+    password: str = Field(min_length=_MIN_PASSWORD_LENGTH, max_length=_MAX_PASSWORD_LENGTH)
+    display_name: str | None = Field(default=None, max_length=128)
+    is_admin: bool = False
+    reason: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("username")
+    @classmethod
+    def validate_username(cls, value: str) -> str:
+        return LoginRequest.validate_username(value)
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("必须填写操作原因")
+        return value.strip()
+
+
+class UserEnabledRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    enabled: bool
+    reason: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("必须填写操作原因")
+        return value.strip()
+
+
+class PasswordResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    password: str = Field(min_length=_MIN_PASSWORD_LENGTH, max_length=_MAX_PASSWORD_LENGTH)
+    reason: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("必须填写操作原因")
+        return value.strip()
 
 
 @dataclass(frozen=True)
@@ -81,6 +132,122 @@ class LocalAuthStore:
             "created_at": row["created_at"],
             "last_login_at": row["last_login_at"],
         }
+
+    @staticmethod
+    def _audit_user_mutation(
+        connection: sqlite3.Connection, actor_principal_id: str, action: str,
+        user_id: str, reason: str, metadata: dict[str, Any],
+    ) -> None:
+        connection.execute(
+            """INSERT INTO audit_events
+               (event_id,actor_principal_id,action,target_type,target_id,outcome,
+                reason,metadata_json,created_at)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
+            ("audit_" + uuid.uuid4().hex, actor_principal_id, action, "user",
+             user_id, "changed", reason, json.dumps(metadata, sort_keys=True), _timestamp()),
+        )
+
+    def create_user(
+        self, username: str, password: str, *, actor_principal_id: str,
+        reason: str, display_name: str | None = None, is_admin: bool = False,
+    ) -> dict[str, Any]:
+        request = LoginRequest(username=username, password=password)
+        if len(password) < _MIN_PASSWORD_LENGTH:
+            raise ValueError(f"密码至少需要 {_MIN_PASSWORD_LENGTH} 个字符")
+        if not reason or not reason.strip():
+            raise ValueError("创建用户必须填写原因")
+        username_key = self._username_key(request.username)
+        password_hash = _PASSWORDS.hash(password)
+        now = _timestamp()
+        with self.run_store._transaction() as connection:
+            duplicate = connection.execute(
+                "SELECT 1 FROM users WHERE username_key=?", (username_key,)
+            ).fetchone()
+            if duplicate:
+                raise AuthenticationError("用户名已存在")
+            user_id = "user_" + uuid.uuid4().hex
+            connection.execute(
+                """INSERT INTO users
+                   (user_id,username,username_key,display_name,password_hash,is_admin,enabled,
+                    created_at,updated_at)
+                   VALUES (?,?,?,?,?,?,1,?,?)""",
+                (user_id, request.username, username_key,
+                 (display_name or request.username).strip(), password_hash,
+                 int(is_admin), now, now),
+            )
+            row = connection.execute("SELECT * FROM users WHERE user_id=?", (user_id,)).fetchone()
+            self._audit_user_mutation(
+                connection, actor_principal_id, "user.create", user_id, reason,
+                {"username": request.username, "is_admin": bool(is_admin)},
+            )
+            return self._public_user(row)
+
+    def list_users(self) -> list[dict[str, Any]]:
+        with self.run_store._connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM users ORDER BY created_at ASC, username_key ASC"
+            ).fetchall()
+        return [self._public_user(row) for row in rows]
+
+    def set_user_enabled(
+        self, user_id: str, enabled: bool, *, actor_principal_id: str, reason: str,
+    ) -> dict[str, Any]:
+        if not reason or not reason.strip():
+            raise ValueError("修改用户状态必须填写原因")
+        with self.run_store._transaction() as connection:
+            row = connection.execute("SELECT * FROM users WHERE user_id=?", (user_id,)).fetchone()
+            if row is None:
+                raise AuthenticationError("用户不存在")
+            if not enabled and row["is_admin"]:
+                active_admins = connection.execute(
+                    "SELECT COUNT(*) FROM users WHERE is_admin=1 AND enabled=1"
+                ).fetchone()[0]
+                if active_admins <= 1:
+                    raise ValueError("不能停用最后一个启用状态的系统管理员")
+            now = _timestamp()
+            connection.execute(
+                "UPDATE users SET enabled=?,updated_at=? WHERE user_id=?",
+                (int(enabled), now, user_id),
+            )
+            if not enabled:
+                connection.execute(
+                    "UPDATE auth_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL",
+                    (now, user_id),
+                )
+            updated = connection.execute("SELECT * FROM users WHERE user_id=?", (user_id,)).fetchone()
+            self._audit_user_mutation(
+                connection, actor_principal_id, "user.enable" if enabled else "user.disable",
+                user_id, reason, {"enabled": bool(enabled), "sessions_revoked": not enabled},
+            )
+            return self._public_user(updated)
+
+    def reset_password(
+        self, user_id: str, password: str, *, actor_principal_id: str, reason: str,
+    ) -> dict[str, Any]:
+        if len(password) < _MIN_PASSWORD_LENGTH:
+            raise ValueError(f"密码至少需要 {_MIN_PASSWORD_LENGTH} 个字符")
+        if not reason or not reason.strip():
+            raise ValueError("重置密码必须填写原因")
+        password_hash = _PASSWORDS.hash(password)
+        now = _timestamp()
+        with self.run_store._transaction() as connection:
+            row = connection.execute("SELECT * FROM users WHERE user_id=?", (user_id,)).fetchone()
+            if row is None:
+                raise AuthenticationError("用户不存在")
+            connection.execute(
+                "UPDATE users SET password_hash=?,updated_at=? WHERE user_id=?",
+                (password_hash, now, user_id),
+            )
+            connection.execute(
+                "UPDATE auth_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL",
+                (now, user_id),
+            )
+            updated = connection.execute("SELECT * FROM users WHERE user_id=?", (user_id,)).fetchone()
+            self._audit_user_mutation(
+                connection, actor_principal_id, "user.password.reset", user_id, reason,
+                {"sessions_revoked": True},
+            )
+            return self._public_user(updated)
 
     def create_initial_admin(self, username: str, password: str, display_name: str | None = None) -> dict[str, Any]:
         request = LoginRequest(username=username, password=password)
