@@ -26,6 +26,17 @@ async function fixture(page) {
     const method = route.request().method();
     const send = json => route.fulfill({ json });
     const base = '/api/v1/knowledge-bases/demo';
+    if (path === '/api/v1/auth/session') return send({
+      authenticated: true, setup_required: false,
+      user: { username: 'wiki.admin', display_name: 'Wiki Admin', is_admin: true },
+      csrf_token: 'csrf-test-token',
+    });
+    if (path === '/api/v1/auth/login' && method === 'POST') return send({
+      authenticated: true, setup_required: false,
+      user: { username: 'wiki.admin', display_name: 'Wiki Admin', is_admin: true },
+      csrf_token: 'csrf-test-token',
+    });
+    if (path === '/api/v1/auth/logout' && method === 'POST') return send({ authenticated: false });
     if (path === '/api/v1/session') return send({ status: 'ready' });
     if (path === '/api/v1/skills') return send({
       runtime: 'trae-acp', agent_load_state: 'unknown',
