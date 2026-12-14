@@ -1,7 +1,24 @@
 import pytest
+from contextlib import contextmanager
 from fastapi.testclient import TestClient
 
 from engineer_wiki_web.main import app
+
+
+class _LegacyStoreMixin:
+    @contextmanager
+    def _connection(self):
+        class Cursor:
+            @staticmethod
+            def fetchone():
+                return None
+
+        class Connection:
+            @staticmethod
+            def execute(*args, **kwargs):
+                return Cursor()
+
+        yield Connection()
 
 
 def _use_test_workspace(tmp_path, monkeypatch):
@@ -608,7 +625,7 @@ def test_deepquery_evidence_preview_returns_only_verified_stored_excerpt(tmp_pat
         },
     }
 
-    class Store:
+    class Store(_LegacyStoreMixin):
         def browser_owner(self, token):
             return "test-owner"
 
@@ -645,7 +662,7 @@ def test_deepquery_evidence_preview_rejects_unavailable_or_unverified_evidence(
 
     _use_test_workspace(tmp_path, monkeypatch)
 
-    class Store:
+    class Store(_LegacyStoreMixin):
         def browser_owner(self, token):
             return "test-owner"
 
@@ -694,7 +711,7 @@ def test_deepquery_evidence_preview_returns_document_locator_metadata(tmp_path, 
         },
     }
 
-    class Store:
+    class Store(_LegacyStoreMixin):
         def browser_owner(self, token):
             return "test-owner"
 
@@ -722,7 +739,7 @@ def test_deepquery_evidence_preview_rejects_invalid_evidence_id(tmp_path, monkey
 
     _use_test_workspace(tmp_path, monkeypatch)
 
-    class Store:
+    class Store(_LegacyStoreMixin):
         def browser_owner(self, token):
             return "test-owner"
 
