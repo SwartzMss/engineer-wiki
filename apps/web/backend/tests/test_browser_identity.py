@@ -29,6 +29,7 @@ def _other(tmp_path, admin_client):
         json={"username": "wiki.reader", "password": "another correct horse battery staple"},
     )
     assert response.status_code == 200
+    client.headers.update(_csrf_headers(client))
     return client, user
 
 
@@ -56,6 +57,7 @@ def test_authenticated_principal_and_query_isolation(tmp_path, monkeypatch):
         json={"username": user_a["username"], "password": "correct horse battery staple"},
     )
     assert login.status_code == 200
+    a.headers.update(_csrf_headers(a))
 
     payload = _query_run_payload(a, "same-key")
     created = a.post("/api/v1/runs", json=payload, headers=_csrf_headers(a))
