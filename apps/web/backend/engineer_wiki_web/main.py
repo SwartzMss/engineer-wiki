@@ -864,8 +864,11 @@ async def prevent_private_response_caching(request: Request, call_next):
 
 
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}/chat-status")
-def chat_status(knowledge_base_id: str) -> dict[str, bool]:
-    settings, _ = _load_reader_knowledge_base(knowledge_base_id)
+def chat_status(
+    knowledge_base_id: str,
+    principal: Principal = Depends(_authenticated_principal),
+) -> dict[str, bool]:
+    settings, _ = _authorized_knowledge_base(knowledge_base_id, principal)
     try:
         return {"runner_available": _load_run_store(settings).query_worker_available()}
     except (RunStoreError, OSError, sqlite3.Error) as error:
@@ -873,8 +876,12 @@ def chat_status(knowledge_base_id: str) -> dict[str, bool]:
 
 
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}/chats")
-def list_chats(knowledge_base_id: str, owner_id: str = Depends(_browser_owner)) -> dict:
-    settings, _ = _load_reader_knowledge_base(knowledge_base_id)
+def list_chats(
+    knowledge_base_id: str,
+    principal: Principal = Depends(_authenticated_principal),
+) -> dict:
+    owner_id = principal.principal_id
+    settings, _ = _authorized_knowledge_base(knowledge_base_id, principal)
     try:
         return {"chats": _load_run_store(settings).list_chats(knowledge_base_id, owner_id=owner_id)}
     except (RunStoreError, OSError, sqlite3.Error) as error:
@@ -882,8 +889,12 @@ def list_chats(knowledge_base_id: str, owner_id: str = Depends(_browser_owner)) 
 
 
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}/deepquery-sessions")
-def list_deepquery_sessions(knowledge_base_id: str, owner_id: str = Depends(_browser_owner)) -> dict:
-    settings, _ = _load_reader_knowledge_base(knowledge_base_id)
+def list_deepquery_sessions(
+    knowledge_base_id: str,
+    principal: Principal = Depends(_authenticated_principal),
+) -> dict:
+    owner_id = principal.principal_id
+    settings, _ = _authorized_knowledge_base(knowledge_base_id, principal)
     try:
         store = _load_run_store(settings)
         store.interrupt_expired_leases()
@@ -893,8 +904,12 @@ def list_deepquery_sessions(knowledge_base_id: str, owner_id: str = Depends(_bro
 
 
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}/deepquery-sessions/{session_id}")
-def get_deepquery_session(knowledge_base_id: str, session_id: str, owner_id: str = Depends(_browser_owner)) -> dict:
-    settings, _ = _load_reader_knowledge_base(knowledge_base_id)
+def get_deepquery_session(
+    knowledge_base_id: str, session_id: str,
+    principal: Principal = Depends(_authenticated_principal),
+) -> dict:
+    owner_id = principal.principal_id
+    settings, _ = _authorized_knowledge_base(knowledge_base_id, principal)
     try:
         store = _load_run_store(settings)
         store.interrupt_expired_leases()
@@ -904,8 +919,12 @@ def get_deepquery_session(knowledge_base_id: str, session_id: str, owner_id: str
 
 
 @app.post("/api/v1/knowledge-bases/{knowledge_base_id}/chats", status_code=201)
-def create_chat(knowledge_base_id: str, request: ChatCreateRequest, owner_id: str = Depends(_browser_owner)) -> dict:
-    settings, kb = _load_reader_knowledge_base(knowledge_base_id)
+def create_chat(
+    knowledge_base_id: str, request: ChatCreateRequest,
+    principal: Principal = Depends(_authenticated_principal),
+) -> dict:
+    owner_id = principal.principal_id
+    settings, kb = _authorized_knowledge_base(knowledge_base_id, principal)
     try:
         snapshot = load_snapshot_data(kb, settings.workspace_root)
         if snapshot["snapshot_id"] != request.snapshot_id:
@@ -918,7 +937,11 @@ def create_chat(knowledge_base_id: str, request: ChatCreateRequest, owner_id: st
 
 
 @app.get("/api/v1/chats/{chat_id}")
-def get_chat(chat_id: str, after_turn: int = Query(default=0, ge=0, le=100), owner_id: str = Depends(_browser_owner)) -> dict:
+def get_chat(
+    chat_id: str, after_turn: int = Query(default=0, ge=0, le=100),
+    principal: Principal = Depends(_authenticated_principal),
+) -> dict:
+    owner_id = principal.principal_id
     store = _load_run_store(Settings.from_project())
     try:
         store.interrupt_expired_leases()
@@ -928,8 +951,12 @@ def get_chat(chat_id: str, after_turn: int = Query(default=0, ge=0, le=100), own
 
 
 @app.post("/api/v1/runs", status_code=202)
-def create_run(request: RunCreateRequest | DeepQueryRunCreateRequest, owner_id: str = Depends(_browser_owner)) -> dict:
-    settings, knowledge_base = _load_reader_knowledge_base(request.knowledge_base_id)
+def create_run(
+    request: RunCreateRequest | DeepQueryRunCreateRequest,
+    principal: Principal = Depends(_authenticated_principal),
+) -> dict:
+    owner_id = principal.principal_id
+    settings, knowledge_base = _authorized_knowledge_base(request.knowledge_base_id, principal)
     store = _load_run_store(settings)
     try:
         store.interrupt_expired_leases()
@@ -985,7 +1012,11 @@ def create_run(request: RunCreateRequest | DeepQueryRunCreateRequest, owner_id: 
 
 
 @app.get("/api/v1/runs/{run_id}")
-def get_run(run_id: str, owner_id: str = Depends(_browser_owner)) -> dict:
+def get_run(
+    run_id: str,
+    principal: Principal = Depends(_authenticated_principal),
+) -> dict:
+    owner_id = principal.principal_id
     settings = Settings.from_project()
     store = _load_run_store(settings)
     try:
@@ -1006,7 +1037,11 @@ def get_run(run_id: str, owner_id: str = Depends(_browser_owner)) -> dict:
 
 
 @app.get("/api/v1/runs/{run_id}/evidence/{evidence_id}")
-def get_deepquery_evidence_preview(run_id: str, evidence_id: str, owner_id: str = Depends(_browser_owner)) -> dict:
+def get_deepquery_evidence_preview(
+    run_id: str, evidence_id: str,
+    principal: Principal = Depends(_authenticated_principal),
+) -> dict:
+    owner_id = principal.principal_id
     """Return only the bounded excerpt retained from this completed Run's verified snapshot."""
     if not re.fullmatch(r"[0-9a-f]{64}", evidence_id):
         raise HTTPException(status_code=404, detail={"code": "EVIDENCE_NOT_FOUND"})
@@ -1061,12 +1096,16 @@ def get_run_events(
     run_id: str,
     cursor: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
-    owner_id: str = Depends(_browser_owner),
+    principal: Principal = Depends(_authenticated_principal),
 ) -> dict:
+    owner_id = principal.principal_id
     settings = Settings.from_project()
     store = _load_run_store(settings)
     try:
         store.interrupt_expired_leases()
+        run = store.get_run(run_id, owner_id=owner_id)
+        _require_kb_permission(principal, run["knowledge_base_id"])
+        _require_run_raw_access(principal, run)
         return {
             **store.list_events(run_id, cursor=cursor, limit=limit, owner_id=owner_id),
             "runner_available": (
@@ -1080,7 +1119,11 @@ def get_run_events(
 
 
 @app.post("/api/v1/runs/{run_id}/cancel")
-def cancel_run(run_id: str, owner_id: str = Depends(_browser_owner)) -> dict:
+def cancel_run(
+    run_id: str,
+    principal: Principal = Depends(_authenticated_principal),
+) -> dict:
+    owner_id = principal.principal_id
     settings = Settings.from_project()
     store = _load_run_store(settings)
     try:
