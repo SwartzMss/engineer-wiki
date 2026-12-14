@@ -764,6 +764,25 @@ class RunStore:
         result = json.loads(row["query_result_json"])
         if result.get("wiki_snapshot_id") != snapshot_id:
             raise RunStateConflict("追问必须沿用上轮 Wiki Snapshot；快照变化后请新建调查", "DEEPQUERY_PARENT_SNAPSHOT_CHANGED")
+        raw_source_ids: set[str] = set()
+
+        def collect_raw_sources(parent_result: dict) -> None:
+            sources = parent_result.get("raw_sources")
+            if not isinstance(sources, list) or not sources:
+                raise RunStateConflict(
+                    "上轮 DeepQuery 缺少 Raw 授权来源记录，不能继续追问",
+                    "DEEPQUERY_PARENT_AUTHORIZATION_MISSING",
+                )
+            for source in sources:
+                source_id = source.get("source_id") if isinstance(source, dict) else None
+                if not isinstance(source_id, str) or not source_id:
+                    raise RunStateConflict(
+                        "上轮 DeepQuery Raw 授权来源记录无效",
+                        "DEEPQUERY_PARENT_AUTHORIZATION_INVALID",
+                    )
+                raw_source_ids.add(source_id)
+
+        collect_raw_sources(result)
         depth = 1
         current = json.loads(row["request_json"]).get("input", {}).get("parent_run_id")
         while current:
@@ -773,12 +792,17 @@ class RunStore:
             ancestor = self._get_row(connection, current, row["owner_id"])
             if ancestor["operation"] != "deepquery" or ancestor["knowledge_base_id"] != knowledge_base_id:
                 raise RunStateConflict("DeepQuery 调查链包含无效的上轮记录", "DEEPQUERY_PARENT_INVALID")
+            if ancestor["execution_status"] != "completed" or not ancestor["query_result_json"]:
+                raise RunStateConflict("DeepQuery 调查链包含未完成的上轮记录", "DEEPQUERY_PARENT_NOT_READY")
+            ancestor_result = json.loads(ancestor["query_result_json"])
+            collect_raw_sources(ancestor_result)
             current = json.loads(ancestor["request_json"]).get("input", {}).get("parent_run_id")
         return {
             "run_id": row["run_id"],
             "question": json.loads(row["request_json"])["input"]["question"],
             "outcome": row["outcome"],
             "result": result,
+            "raw_source_ids": sorted(raw_source_ids),
         }
 
     def get_deepquery_parent_context(
