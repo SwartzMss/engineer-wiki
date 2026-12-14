@@ -36,26 +36,41 @@ class Host:
 def test_chat_turns_resume_same_session_and_cwd(tmp_path):
     kb, store = _setup(tmp_path)
     snapshot = load_snapshot_data(kb, tmp_path)
-    chat = store.create_chat(kb.knowledge_base_id, snapshot["snapshot_id"])
+    chat = store.create_chat(
+        kb.knowledge_base_id, snapshot["snapshot_id"],
+        owner_id=store.test_principal.principal_id,
+    )
     cid = chat["chat_id"]
     host = Host(store, cid)
     request = _request(kb, chat, "first")
-    first, created = store.create_run(request, kb.model_dump(mode="json"))
+    first, created = store.create_run(
+        request, kb.model_dump(mode="json"), owner_id=store.test_principal.principal_id,
+    )
     assert created
-    duplicate, created = store.create_run(request, kb.model_dump(mode="json"))
+    duplicate, created = store.create_run(
+        request, kb.model_dump(mode="json"), owner_id=store.test_principal.principal_id,
+    )
     assert not created and duplicate["run_id"] == first["run_id"]
     with pytest.raises(RunStateConflict, match="执行中的问题"):
-        store.create_run(_request(kb, chat, "parallel"), kb.model_dump(mode="json"))
+        store.create_run(
+            _request(kb, chat, "parallel"), kb.model_dump(mode="json"),
+            owner_id=store.test_principal.principal_id,
+        )
     worker = _worker(tmp_path, store, host, "worker")
     assert worker.run_once()["execution_status"] == "completed"
     assert not Path(host.calls[0][0]).exists()
     assert host.calls[0][1] is None
+    principal = store.test_principal
     store = RunStore.for_workspace(tmp_path)
+    store.test_principal = principal
     persisted = store.get_chat(cid)
     assert persisted["can_continue"] and len(persisted["turns"]) == 1
     assert persisted["turns"][0]["preview"] == ""
     assert "acp_session_id" not in persisted["turns"][0]
-    second, _ = store.create_run(_request(kb, chat, "second", "继续解释"), kb.model_dump(mode="json"))
+    second, _ = store.create_run(
+        _request(kb, chat, "second", "继续解释"), kb.model_dump(mode="json"),
+        owner_id=store.test_principal.principal_id,
+    )
     assert _worker(tmp_path, store, host, "worker-2").run_once()["run_id"] == second["run_id"]
     assert host.calls[1][0] == host.calls[0][0]
     assert host.calls[1][1] == "acp-session"
@@ -69,16 +84,26 @@ def test_chat_turns_resume_same_session_and_cwd(tmp_path):
 
 def test_cancelled_turn_cannot_resume_and_snapshot_is_pinned(tmp_path):
     kb, store = _setup(tmp_path)
-    chat = store.create_chat(kb.knowledge_base_id, "a" * 64)
+    chat = store.create_chat(
+        kb.knowledge_base_id, "a" * 64, owner_id=store.test_principal.principal_id,
+    )
     bad = _request(kb, {**chat, "snapshot_id": "b" * 64}, "bad")
     with pytest.raises(RunStateConflict) as error:
-        store.create_run(bad, kb.model_dump(mode="json"))
+        store.create_run(
+            bad, kb.model_dump(mode="json"), owner_id=store.test_principal.principal_id,
+        )
     assert error.value.code == "CHAT_SNAPSHOT_CHANGED"
-    run, _ = store.create_run(_request(kb, chat, "first"), kb.model_dump(mode="json"))
+    run, _ = store.create_run(
+        _request(kb, chat, "first"), kb.model_dump(mode="json"),
+        owner_id=store.test_principal.principal_id,
+    )
     store.request_cancel(run["run_id"])
     assert not store.get_chat(chat["chat_id"])["can_continue"]
     with pytest.raises(RunStateConflict) as error:
-        store.create_run(_request(kb, chat, "next"), kb.model_dump(mode="json"))
+        store.create_run(
+            _request(kb, chat, "next"), kb.model_dump(mode="json"),
+            owner_id=store.test_principal.principal_id,
+        )
     assert error.value.code == "CHAT_NOT_RESUMABLE"
 
 
@@ -141,9 +166,15 @@ def test_web_poll_interrupts_expired_worker_without_new_worker(tmp_path, monkeyp
 def test_chat_poll_returns_only_unfinished_suffix_and_resets_invalid_cursor(tmp_path):
     kb, store = _setup(tmp_path)
     snapshot = load_snapshot_data(kb, tmp_path)
-    chat = store.create_chat(kb.knowledge_base_id, snapshot["snapshot_id"])
+    chat = store.create_chat(
+        kb.knowledge_base_id, snapshot["snapshot_id"],
+        owner_id=store.test_principal.principal_id,
+    )
     cid = chat["chat_id"]
-    first, _ = store.create_run(_request(kb, chat, "first"), kb.model_dump(mode="json"))
+    first, _ = store.create_run(
+        _request(kb, chat, "first"), kb.model_dump(mode="json"),
+        owner_id=store.test_principal.principal_id,
+    )
     host = Host(store, cid)
     assert _worker(tmp_path, store, host, "worker").run_once()["execution_status"] == "completed"
     full = store.get_chat(cid)
@@ -153,7 +184,10 @@ def test_chat_poll_returns_only_unfinished_suffix_and_resets_invalid_cursor(tmp_
     delta = store.get_chat(cid, after_turn=1)
     assert delta["turns"] == []
     assert delta["turn_count"] == 1 and delta["can_continue"]
-    second, _ = store.create_run(_request(kb, chat, "second"), kb.model_dump(mode="json"))
+    second, _ = store.create_run(
+        _request(kb, chat, "second"), kb.model_dump(mode="json"),
+        owner_id=store.test_principal.principal_id,
+    )
     delta = store.get_chat(cid, after_turn=1)
     assert delta["active"] and not delta["can_continue"]
     assert [r["run_id"] for r in delta["turns"]] == [second["run_id"]]
