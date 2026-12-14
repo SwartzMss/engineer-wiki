@@ -171,3 +171,54 @@ def test_admin_user_lifecycle_and_last_admin_protection(tmp_path, monkeypatch):
         json={"enabled": False},
     )
     assert last_admin.status_code == 409
+
+
+def test_completed_deepquery_and_evidence_are_hidden_after_raw_grant_revocation(
+    tmp_path, monkeypatch,
+):
+    import json
+
+    store, admin_user, _reader_user = _workspace(tmp_path, monkeypatch)
+    admin = _login("wiki.admin", "correct horse battery staple")
+    snapshot_id = admin.get("/api/v1/knowledge-bases/demo/snapshot").json()["snapshot_id"]
+    created = admin.post("/api/v1/runs", json={
+        "contract_version": "1",
+        "idempotency_key": "completed-private-result",
+        "knowledge_base_id": "demo",
+        "operation": "deepquery",
+        "input": {"question": "private source question", "snapshot_id": snapshot_id},
+    })
+    assert created.status_code == 202
+    run_id = created.json()["run_id"]
+    evidence_id = "e" * 64
+    query_result = {
+        "answer": "private answer",
+        "wiki_snapshot_id": snapshot_id,
+        "raw_sources": [{"source_id": "private-source"}],
+        "citations": [{
+            "evidence_id": evidence_id,
+            "source_id": "private-source",
+            "verified": True,
+            "preview_start": 1,
+            "preview_lines": ["private excerpt"],
+        }],
+    }
+    with sqlite3.connect(store.database_path) as connection:
+        connection.execute(
+            """UPDATE runs SET execution_status='completed',outcome='PASS',
+               query_result_json=? WHERE run_id=?""",
+            (json.dumps(query_result), run_id),
+        )
+
+    acl = AuthorizationStore(store)
+    principal = Principal.from_user(admin_user)
+    assert acl.revoke_raw_read(
+        principal, admin_user["user_id"], "demo", "private-source",
+        "Access revoked after result completion",
+    )
+    run_response = admin.get(f"/api/v1/runs/{run_id}")
+    evidence_response = admin.get(f"/api/v1/runs/{run_id}/evidence/{evidence_id}")
+    assert run_response.status_code == 403
+    assert run_response.json()["detail"]["permission"] == "raw.read"
+    assert evidence_response.status_code == 403
+    assert evidence_response.json()["detail"]["permission"] == "raw.read"
