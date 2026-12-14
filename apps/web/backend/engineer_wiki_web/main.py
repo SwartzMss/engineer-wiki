@@ -856,7 +856,7 @@ async def prevent_private_response_caching(request: Request, call_next):
     response = await call_next(request)
     path = request.url.path
     if path.startswith(("/api/v1/chats/", "/api/v1/runs", "/api/v1/session",
-                        "/api/v1/auth/", "/api/v1/admin/")) or (
+                        "/api/v1/auth/", "/api/v1/admin/", "/api/v1/knowledge-bases")) or (
         path.startswith("/api/v1/knowledge-bases/") and
         ("/chats" in path or "/deepquery-sessions" in path)
     ):
