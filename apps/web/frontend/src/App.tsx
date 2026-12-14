@@ -1,4 +1,5 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
 import { BookOpen, LockKeyhole, LogOut, Network, RefreshCw } from 'lucide-react';
 import {
   fetchAuthSession,
@@ -6,7 +7,8 @@ import {
   loginLocalAccount,
   logoutLocalAccount,
 } from './api';
-import type { AuthSession, KnowledgeBaseCatalog } from './api';
+import type { AuthSession } from './api';
+import type { KnowledgeBaseCatalog } from './types';
 import ReaderView from './Reader';
 
 export default function App() {
