@@ -172,7 +172,7 @@ class LocalAuthStore:
                     created_at,updated_at)
                    VALUES (?,?,?,?,?,?,1,?,?)""",
                 (user_id, request.username, username_key,
-                 (display_name or request.username).strip(), password_hash,
+                 ((display_name or "").strip() or request.username), password_hash,
                  int(is_admin), now, now),
             )
             row = connection.execute("SELECT * FROM users WHERE user_id=?", (user_id,)).fetchone()
