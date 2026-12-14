@@ -70,6 +70,54 @@ def test_schema_v7_upgrade_adds_auth_and_authz_tables_and_preserves_jobs(tmp_pat
     assert upgraded.get_chat(chat["chat_id"])["snapshot_id"] == "a" * 64
 
 
+def test_admin_user_lifecycle_is_audited_and_revokes_sessions(tmp_path):
+    auth, admin = _admin(tmp_path)
+    actor = "principal_" + admin["user_id"].removeprefix("user_")
+    user = auth.create_user(
+        "wiki.reader", "reader password phrase", actor_principal_id=actor,
+        reason="Onboard read-only engineer", display_name="Wiki Reader",
+    )
+    assert user["username"] == "wiki.reader"
+    assert user["display_name"] == "Wiki Reader"
+    assert "password_hash" not in user
+    assert {item["user_id"] for item in auth.list_users()} == {admin["user_id"], user["user_id"]}
+
+    session = auth.authenticate("wiki.reader", "reader password phrase", "127.0.0.1")
+    reset = auth.reset_password(
+        user["user_id"], "new reader password phrase", actor_principal_id=actor,
+        reason="User requested password reset",
+    )
+    assert reset["user_id"] == user["user_id"]
+    assert auth.get_session(session.session_token) is None
+    with pytest.raises(AuthenticationError, match="用户名或密码错误"):
+        auth.authenticate("wiki.reader", "reader password phrase", "127.0.0.1")
+
+    new_session = auth.authenticate("wiki.reader", "new reader password phrase", "127.0.0.1")
+    disabled = auth.set_user_enabled(
+        user["user_id"], False, actor_principal_id=actor, reason="Contract ended",
+    )
+    assert disabled["enabled"] is False
+    assert auth.get_session(new_session.session_token) is None
+    with pytest.raises(AuthenticationError, match="用户名或密码错误"):
+        auth.authenticate("wiki.reader", "new reader password phrase", "127.0.0.1")
+
+    with sqlite3.connect(auth.run_store.database_path) as connection:
+        actions = [row[0] for row in connection.execute(
+            "SELECT action FROM audit_events WHERE target_id=? ORDER BY created_at",
+            (user["user_id"],),
+        )]
+    assert actions == ["user.create", "user.password.reset", "user.disable"]
+
+
+def test_admin_cannot_disable_the_last_enabled_system_admin(tmp_path):
+    auth, admin = _admin(tmp_path)
+    actor = "principal_" + admin["user_id"].removeprefix("user_")
+    with pytest.raises(ValueError, match="最后一个启用状态的系统管理员"):
+        auth.set_user_enabled(
+            admin["user_id"], False, actor_principal_id=actor, reason="Test guard",
+        )
+
+
 def test_bootstrap_creates_only_one_admin_and_stores_argon2id_hash(tmp_path):
     auth, user = _admin(tmp_path)
     assert user["username"] == "wiki.admin"
