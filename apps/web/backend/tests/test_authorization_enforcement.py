@@ -136,6 +136,7 @@ def test_admin_user_lifecycle_and_last_admin_protection(tmp_path, monkeypatch):
     import engineer_wiki_web.settings as settings_module
 
     monkeypatch.setattr(settings_module, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(settings_module, "DEFAULT_WORKSPACE_ROOT", __import__("pathlib").Path("."))
     store = RunStore.for_workspace(tmp_path)
     auth = LocalAuthStore(store)
     auth.create_initial_admin("wiki.admin", "correct horse battery staple")
