@@ -1,6 +1,6 @@
 # Local Account Authentication
 
-> Status: v1 design decision; local account storage, Argon2id login, opaque sessions, first-admin bootstrap, server-derived Principal, KB Role / Raw Grant persistence and grant-management APIs are implemented. Protected Reader / Search / Graph / Run / Worker / Review call sites remain follow-up work.
+> Status: v1 local accounts, Argon2id login, opaque sessions, first-admin bootstrap, audited user management, server-derived Principal, KB Role / Raw Grant persistence, grant-management APIs, KB read gates, account-owned Run isolation and DeepQuery Worker Raw checks are implemented. Snapshot-derived Raw visibility and Candidate / Diff / Review / Publish authorization remain follow-up work.
 
 ## 1. Decision
 
@@ -24,6 +24,7 @@ The initial deployment target is a single self-hosted instance with SQLite. This
 - Bootstrap is permitted only when the account store contains no active administrator.
 - The command prompts interactively for username and password; password input is hidden and never accepted as a command-line argument. The command refuses to create another enabled administrator.
 - Bootstrap must run on the host with access to the instance runtime directory. It must not be exposed as an unauthenticated HTTP endpoint.
+- Before the first account is created, the service retains the legacy read-only mode for migration compatibility. Keep an unbootstrapped instance on loopback or a trusted network and run bootstrap before exposing it to a wider network. After the first account exists, KB and Run APIs require a valid account session; disabling every account does not reopen anonymous access.
 - If the instance already has an administrator, bootstrap refuses to create another one. Additional accounts are created by an authenticated administrator.
 
 ### 2.2 User management
@@ -31,8 +32,9 @@ The initial deployment target is a single self-hosted instance with SQLite. This
 V1 supports:
 
 - Create user with a unique normalized username.
-- Enable / disable account.
-- Reset password by an administrator.
+- List users without exposing password hashes or session secrets.
+- Enable / disable account; disabling revokes all active sessions and cannot disable the last enabled system administrator.
+- Reset password by an administrator; reset revokes all active sessions.
 - Change own password after verifying the current password.
 - Revoke all active sessions for a user.
 - List users and account status without exposing password hashes or session secrets.
@@ -63,12 +65,15 @@ Email address, phone number, public invitation, self-service recovery, and exter
 ## 4. Runtime endpoints implemented in the first authentication slice
 
 - `POST /api/v1/auth/login`: validates local username/password and issues an opaque session.
-- `GET /api/v1/auth/session`: returns the current authenticated account or `authenticated: false`.
+- `GET /api/v1/auth/session`: returns the current authenticated account or `authenticated: false`, plus `setup_required` before bootstrap.
 - `POST /api/v1/auth/logout`: revokes the current session and requires same-origin plus double-submit CSRF validation.
+- `GET /api/v1/admin/users` / `POST /api/v1/admin/users`: list and create local accounts.
+- `PATCH /api/v1/admin/users/{user_id}`: enable / disable an account.
+- `POST /api/v1/admin/users/{user_id}/password-reset`: reset a password and revoke sessions.
 - Login errors are generic; failed attempts are throttled per normalized username and client address.
 - Sessions have a 12-hour idle timeout and a 30-day absolute timeout. Only the SHA-256 digest of the session token is persisted.
 
-These endpoints establish authentication only. The authorization runtime adds Principal resolution and explicit grant-management APIs, but existing browser-owner APIs are not yet transparently converted to authenticated Principals; do not treat this slice as completion of the Raw ACL or multi-user authorization requirement.
+Once account mode is active, Reader / Search / Graph / Page / Asset and chat / Run APIs require `kb.read`; Chat and Run ownership is bound to the immutable local user ID rather than the anonymous browser owner. DeepQuery Worker resolves the Run owner server-side, builds its Raw Catalog only from currently granted Sources, and rechecks `raw.read` before every search, materialization and final citation. Run, session and Evidence reads recheck current grants, so revocation blocks previously stored Raw-derived answers and previews. System administrators receive `kb.read` for administration but never receive `raw.read` implicitly.
 
 ## 5. Principal and authorization boundary
 
@@ -151,3 +156,8 @@ These endpoints are subject to explicit route-level permissions. The first admin
 ## 10. Out of scope
 
 External SSO/OIDC/LDAP, MFA/TOTP, public registration, email-based recovery, multi-instance shared identity, and fine-grained page ACL are deferred. The provider interface must leave room for these without requiring them in the self-hosted v1.
+
+
+## 8. Remaining authorization boundary
+
+The current runtime slice does not yet provide Snapshot Visibility Manifest filtering for Wiki pages derived from restricted Raw Sources. Reader / Search / Graph currently enforce the Knowledge Base role, while per-page Raw-derived visibility must be connected to the immutable Visibility Manifest introduced by the publication workflow. Candidate, Diff, Review, Approval, Publish and Rollback endpoints must also enforce their respective permissions when those APIs are implemented. These are explicit follow-up requirements; do not infer that KB-level read permission alone proves Raw-derived page visibility.
