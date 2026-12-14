@@ -45,6 +45,10 @@ def _client(tmp_path, monkeypatch):
         json={"username": "wiki.admin", "password": "correct horse battery staple"},
     )
     assert login.status_code == 200
+    client.headers.update({
+        "Origin": "https://testserver",
+        "X-CSRF-Token": client.cookies.get("__Host-ewauth-csrf"),
+    })
     AuthorizationStore(store).grant_role(
         Principal.from_user(user), user["user_id"], "demo", "admin",
         "Directory reader integration tests",
