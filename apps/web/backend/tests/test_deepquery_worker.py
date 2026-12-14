@@ -14,6 +14,8 @@ from engineer_wiki_web.deepquery_worker import (
     make_deepquery_prompt,
     verify_deepquery_citations,
 )
+from engineer_wiki_web.authorization import AuthorizationStore, Principal
+from engineer_wiki_web.local_auth import LocalAuthStore
 from engineer_wiki_web.models import KnowledgeBase
 from engineer_wiki_web.reader import load_snapshot_data
 from engineer_wiki_web.deepquery_snapshot import (
@@ -55,6 +57,17 @@ def _setup(tmp_path):
         "knowledge_bases": [kb.model_dump(mode="json")],
     }), encoding="utf-8")
     store = RunStore.for_workspace(tmp_path)
+    auth = LocalAuthStore(store)
+    user = auth.create_initial_admin("wiki.admin", "correct horse battery staple")
+    principal = Principal.from_user(user)
+    acl = AuthorizationStore(store)
+    acl.grant_raw_read(
+        principal, user["user_id"], kb.knowledge_base_id, "source-code",
+        "DeepQuery Worker integration test",
+    )
+    store.test_principal = principal
+    store.test_user = user
+    store.test_authorization = acl
     settings = Settings(
         workspace_root=tmp_path.resolve(),
         config_path=config,
@@ -73,7 +86,14 @@ def _enqueue(store, kb, root, key="deepquery-001", parent_run_id=None, question=
         "input": {"question": question, "snapshot_id": snapshot["snapshot_id"],
                   **({"parent_run_id": parent_run_id} if parent_run_id else {})},
     })
-    return store.create_deepquery_run(request, kb.model_dump(mode="json"))[0]
+    config_snapshot = kb.model_dump(mode="json")
+    config_snapshot["_authorization"] = {
+        "principal_id": store.test_principal.principal_id,
+        "raw_source_ids": ["source-code"],
+    }
+    return store.create_deepquery_run(
+        request, config_snapshot, owner_id=store.test_principal.principal_id,
+    )[0]
 
 
 class Host:
