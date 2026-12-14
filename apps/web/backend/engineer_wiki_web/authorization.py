@@ -105,6 +105,30 @@ class AuthorizationStore:
              _timestamp()),
         )
 
+    def has_accounts(self) -> bool:
+        """Return whether local-account mode has ever been initialized.
+
+        Once the first account exists, anonymous legacy browser identities must
+        never regain access, even if every account is later disabled.
+        """
+        with self.run_store._connection() as connection:
+            return connection.execute("SELECT 1 FROM users LIMIT 1").fetchone() is not None
+
+    def principal_for_user_id(self, user_id: str) -> Principal | None:
+        with self.run_store._connection() as connection:
+            row = connection.execute(
+                """SELECT user_id,display_name,is_admin FROM users
+                   WHERE user_id=? AND enabled=1""",
+                (user_id,),
+            ).fetchone()
+        return Principal.from_user(dict(row)) if row is not None else None
+
+    def authorized_raw_sources(self, principal: Principal, knowledge_base) -> list:
+        return [
+            source for source in knowledge_base.raw_sources
+            if self.has_raw_read(principal, knowledge_base.knowledge_base_id, source.id)
+        ]
+
     def roles_for(self, principal: Principal, knowledge_base_id: str) -> list[str]:
         with self.run_store._connection() as connection:
             rows = connection.execute(
@@ -119,6 +143,8 @@ class AuthorizationStore:
     ) -> bool:
         if permission == "raw.read":
             return False
+        if principal.is_system_admin and permission == "kb.read":
+            return True
         roles = self.roles_for(principal, knowledge_base_id)
         if any(permission in self.ROLE_PERMISSIONS[role] for role in roles):
             return True
