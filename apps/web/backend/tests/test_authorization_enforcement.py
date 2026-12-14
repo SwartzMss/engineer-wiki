@@ -177,7 +177,13 @@ def test_completed_deepquery_and_evidence_are_hidden_after_raw_grant_revocation(
     tmp_path, monkeypatch,
 ):
     import json
+    import engineer_wiki_web.deepquery as deepquery_module
 
+    monkeypatch.setattr(
+        deepquery_module,
+        "discover_skills",
+        lambda: {"skills": [{"name": "wiki-deepquery", "status": "available"}]},
+    )
     store, admin_user, _reader_user = _workspace(tmp_path, monkeypatch)
     admin = _login("wiki.admin", "correct horse battery staple")
     snapshot_id = admin.get("/api/v1/knowledge-bases/demo/snapshot").json()["snapshot_id"]
