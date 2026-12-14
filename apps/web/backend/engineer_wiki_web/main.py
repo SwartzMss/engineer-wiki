@@ -485,7 +485,9 @@ def _require_kb_permission(
 
 
 def _owner_id_for_request(request: Request, principal: Principal | None) -> str:
-    return principal.user_id if principal is not None else _browser_owner(request)
+    if principal is None:
+        return _browser_owner(request)
+    return _load_run_store(Settings.from_project()).ensure_account_owner(principal.user_id)
 
 
 def _knowledge_base_with_raw_grants(knowledge_base, principal: Principal | None):
