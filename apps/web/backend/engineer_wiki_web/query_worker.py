@@ -20,6 +20,7 @@ from pydantic import ValidationError
 from .acp_client import AcpFailure, HostStopUnconfirmed, QueryCancelled, parse_final_answer, run_turn
 from .acp_process import SessionPersistenceError
 from .config import load_config
+from .authorization import AuthorizationDenied, AuthorizationStore
 from .models import KnowledgeBase
 from .paths import is_mount_point, wiki_page_parts
 from .query_contract import HostAnswer, bind_answer
@@ -230,13 +231,25 @@ class QueryWorker:
         if self.settings.workspace_root.resolve() != self.root:
             raise ValueError("Worker 与配置的授权工作区不一致")
 
-    def verify_authorization(self, kb: KnowledgeBase):
+    def verify_authorization(self, kb: KnowledgeBase, run_id: str | None = None):
         config = load_config(self.settings).config
         if config is None:
             raise QueryFailure("知识库配置不可用，请检查 YAML 后新建会话")
         current = next((item for item in config.knowledge_bases if item.knowledge_base_id == kb.knowledge_base_id), None)
         if current is None or current.path != kb.path:
             raise QueryFailure("知识库已删除或目录配置已变化，请刷新后新建会话")
+        authorization = AuthorizationStore(self.store)
+        if authorization.has_accounts():
+            if not run_id:
+                raise QueryFailure("账号模式下 Worker 必须绑定已认证的 Run 所有者")
+            owner_id = self.store.get_run_owner_id(run_id)
+            principal = authorization.principal_for_user_id(owner_id)
+            if principal is None:
+                raise QueryFailure("Run 发起账号已停用或不存在")
+            try:
+                authorization.require_kb_permission(principal, kb.knowledge_base_id, "kb.read")
+            except AuthorizationDenied as error:
+                raise QueryFailure("Run 发起账号已失去知识库读取权限") from error
 
     def close(self):
         self.store.withdraw_query_worker(self.worker_id)
@@ -258,7 +271,7 @@ class QueryWorker:
             request, config = self.store.turn_inputs(run_id, self.worker_id)
             chat = self.store.chat_context(run_id, self.worker_id)
             kb = KnowledgeBase.model_validate(config)
-            self.verify_authorization(kb)
+            self.verify_authorization(kb, run_id)
             snapshot = load_snapshot_data(kb, self.root, checkpoint=control.checkpoint, use_cache=False)
             control.checkpoint(force=True)
             expected = request["input"]["snapshot_id"]
@@ -270,7 +283,7 @@ class QueryWorker:
             else:
                 view = chat_view(self.store, chat)
                 prepare_view(view, snapshot, control.checkpoint)
-                self.verify_authorization(kb)
+                self.verify_authorization(kb, run_id)
                 control.checkpoint(force=True)
                 self.store.mark_running(run_id, self.worker_id)
                 phase = "ACP 问答"
@@ -286,7 +299,7 @@ class QueryWorker:
                 answer = HostAnswer.model_validate(raw)
             bound = bind_answer(answer.model_dump(), snapshot)
             control.progress("validating", "正在核对答案引用及 Wiki 快照。")
-            self.verify_authorization(kb)
+            self.verify_authorization(kb, run_id)
             control.checkpoint(force=True)
             # Clean up before publishing success so the next turn cannot race with view deletion.
             cwd = str(view) if view is not None else None
