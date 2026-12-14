@@ -607,16 +607,49 @@ def test_create_deepquery_run_fails_closed_without_raw_source_authorization(tmp_
     assert response.json()["detail"]["permission"] == "raw.read"
 
 
+def _prepare_evidence_test_client(tmp_path, monkeypatch):
+    import yaml
+    import engineer_wiki_web.main as main_module
+    from engineer_wiki_web.authorization import AuthorizationStore
+    from engineer_wiki_web.local_auth import LocalAuthStore
+    from engineer_wiki_web.run_store import RunStore
+
+    _use_test_workspace(tmp_path, monkeypatch)
+    (tmp_path / "knowledge/wiki").mkdir(parents=True)
+    (tmp_path / "source-code").mkdir()
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({
+        "schema_version": 1,
+        "workspace_root": ".",
+        "knowledge_bases": [{
+            "knowledge_base_id": "demo",
+            "display_name": "Demo",
+            "path": "knowledge/wiki",
+            "raw_sources": [{
+                "id": "source-code", "adapter": "filesystem", "location": "source-code",
+            }],
+        }],
+    }), encoding="utf-8")
+    client = _authenticated_client(tmp_path, monkeypatch, raw_source_ids=("source-code",))
+    user = client.get("/api/v1/auth/session").json()["user"]
+    principal_id = "principal_" + user["user_id"].removeprefix("user_")
+    real_store = RunStore.for_workspace(tmp_path)
+    monkeypatch.setattr(main_module, "_auth_store", lambda: LocalAuthStore(real_store))
+    monkeypatch.setattr(main_module, "_authorization_store", lambda: AuthorizationStore(real_store))
+    return client, principal_id
+
+
 def test_deepquery_evidence_preview_returns_only_verified_stored_excerpt(tmp_path, monkeypatch):
     import engineer_wiki_web.main as main_module
 
-    _use_test_workspace(tmp_path, monkeypatch)
+    client, principal_id = _prepare_evidence_test_client(tmp_path, monkeypatch)
     evidence_id = "e" * 64
     run = {
         "run_id": "run_deepquery_001",
+        "knowledge_base_id": "demo",
         "operation": "deepquery",
         "execution_status": "completed",
         "query_result": {
+            "raw_sources": [{"source_id": "source-code"}],
             "citations": [{
                 "evidence_id": evidence_id,
                 "source_id": "source-code",
@@ -636,16 +669,13 @@ def test_deepquery_evidence_preview_returns_only_verified_stored_excerpt(tmp_pat
     }
 
     class Store:
-        def browser_owner(self, token):
-            return "test-owner"
-
         def get_run(self, run_id, *, owner_id):
-            assert owner_id == "test-owner"
+            assert owner_id == principal_id
             assert run_id == run["run_id"]
             return run
 
+    import engineer_wiki_web.main as main_module
     monkeypatch.setattr(main_module, "_load_run_store", lambda settings: Store())
-    client = TestClient(app, base_url="https://testserver")
 
     response = client.get(f"/api/v1/runs/{run['run_id']}/evidence/{evidence_id}")
 
@@ -670,18 +700,17 @@ def test_deepquery_evidence_preview_rejects_unavailable_or_unverified_evidence(
 ):
     import engineer_wiki_web.main as main_module
 
-    _use_test_workspace(tmp_path, monkeypatch)
+    client, principal_id = _prepare_evidence_test_client(tmp_path, monkeypatch)
 
     class Store:
-        def browser_owner(self, token):
-            return "test-owner"
-
         def get_run(self, run_id, *, owner_id):
-            assert owner_id == "test-owner"
-            return {"run_id": run_id, **run}
+            assert owner_id == principal_id
+            return {"run_id": run_id, "knowledge_base_id": "demo", **run}
 
+    if run.get("operation") == "deepquery" and isinstance(run.get("query_result"), dict):
+        run["query_result"]["raw_sources"] = [{"source_id": "source-code"}]
     monkeypatch.setattr(main_module, "_load_run_store", lambda settings: Store())
-    response = TestClient(app, base_url="https://testserver").get(
+    response = client.get(
         f"/api/v1/runs/run_deepquery_002/evidence/{'e' * 64}"
     )
 
@@ -693,13 +722,15 @@ def test_deepquery_evidence_preview_rejects_unavailable_or_unverified_evidence(
 def test_deepquery_evidence_preview_returns_document_locator_metadata(tmp_path, monkeypatch):
     import engineer_wiki_web.main as main_module
 
-    _use_test_workspace(tmp_path, monkeypatch)
+    client, principal_id = _prepare_evidence_test_client(tmp_path, monkeypatch)
     evidence_id = "d" * 64
     run = {
         "run_id": "run_deepquery_document",
+        "knowledge_base_id": "demo",
         "operation": "deepquery",
         "execution_status": "completed",
         "query_result": {
+            "raw_sources": [{"source_id": "source-code"}],
             "citations": [{
                 "evidence_id": evidence_id,
                 "source_id": "design-docs",
@@ -722,16 +753,13 @@ def test_deepquery_evidence_preview_returns_document_locator_metadata(tmp_path, 
     }
 
     class Store:
-        def browser_owner(self, token):
-            return "test-owner"
-
         def get_run(self, run_id, *, owner_id):
-            assert owner_id == "test-owner"
+            assert owner_id == principal_id
             assert run_id == run["run_id"]
             return run
 
     monkeypatch.setattr(main_module, "_load_run_store", lambda settings: Store())
-    response = TestClient(app, base_url="https://testserver").get(
+    response = client.get(
         f"/api/v1/runs/{run['run_id']}/evidence/{evidence_id}"
     )
 
@@ -747,17 +775,13 @@ def test_deepquery_evidence_preview_returns_document_locator_metadata(tmp_path, 
 def test_deepquery_evidence_preview_rejects_invalid_evidence_id(tmp_path, monkeypatch):
     import engineer_wiki_web.main as main_module
 
-    _use_test_workspace(tmp_path, monkeypatch)
+    client, _ = _prepare_evidence_test_client(tmp_path, monkeypatch)
 
     class Store:
-        def browser_owner(self, token):
-            return "test-owner"
-
         def get_run(self, run_id, *, owner_id):
-            assert owner_id == "test-owner"
             raise AssertionError("invalid evidence IDs must be rejected before Run lookup")
 
     monkeypatch.setattr(main_module, "_load_run_store", lambda settings: Store())
-    response = TestClient(app, base_url="https://testserver").get("/api/v1/runs/run_deepquery_003/evidence/not-a-sha")
+    response = client.get("/api/v1/runs/run_deepquery_003/evidence/not-a-sha")
 
     assert response.status_code == 404
