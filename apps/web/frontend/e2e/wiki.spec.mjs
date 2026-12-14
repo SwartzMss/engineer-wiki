@@ -6,10 +6,10 @@ const overview = { page_id: 'overview', title: '演示总览', path: 'index.md' 
 const core = { page_id: 'core', title: '核心模块', path: 'modules/core.md' };
 const pages = [overview, core];
 
-async function fixture(page) {
+async function fixture(page, { authenticated = true } = {}) {
   const state = {
     snapshot: original, chats: [], runs: [], deepRuns: [], deepEvents: [],
-    reads: [], retiredViewRequests: [], online: true, deepqueryReady: true,
+    reads: [], retiredViewRequests: [], online: true, deepqueryReady: true, authenticated,
   };
   const session = (chat, after = 0) => {
     const turns = state.runs.filter(run => run.request.input.chat_id === chat.chat_id);
@@ -26,6 +26,21 @@ async function fixture(page) {
     const method = route.request().method();
     const send = json => route.fulfill({ json });
     const base = '/api/v1/knowledge-bases/demo';
+    const user = {
+      user_id: 'user-' + 'a'.repeat(32), username: 'wiki.admin',
+      display_name: 'Wiki Admin', is_admin: true, enabled: true,
+    };
+    if (path === '/api/v1/auth/session') return send({
+      authenticated: state.authenticated, ...(state.authenticated ? { user } : {}),
+    });
+    if (path === '/api/v1/auth/login' && method === 'POST') {
+      state.authenticated = true;
+      return send({ authenticated: true, user });
+    }
+    if (path === '/api/v1/auth/logout' && method === 'POST') {
+      state.authenticated = false;
+      return send({ authenticated: false });
+    }
     if (path === '/api/v1/session') return send({ status: 'ready' });
     if (path === '/api/v1/skills') return send({
       runtime: 'trae-acp', agent_load_state: 'unknown',
@@ -176,6 +191,18 @@ async function fixture(page) {
   });
   return state;
 }
+
+test('Local account gate supports login and logout', async ({ page }) => {
+  await fixture(page, { authenticated: false });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Engineer Wiki' })).toBeVisible();
+  await page.getByLabel('用户名').fill('wiki.admin');
+  await page.getByLabel('密码').fill('correct horse battery staple');
+  await page.getByRole('button', { name: '登录' }).click();
+  await expect(page.getByRole('heading', { name: '对话', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '退出登录' }).click();
+  await expect(page.getByRole('heading', { name: 'Engineer Wiki' })).toBeVisible();
+});
 
 async function openWorkspace(page) {
   await page.goto('/');
