@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import pytest
 import yaml
 from fastapi.testclient import TestClient
 
 from engineer_wiki_web.authorization import AuthorizationStore, Principal
+from engineer_wiki_web.deepquery_worker import DeepQueryWorker, QueryFailure
 from engineer_wiki_web.local_auth import LocalAuthStore
 from engineer_wiki_web.main import app
+from engineer_wiki_web.run_models import DeepQueryRunCreateRequest
 from engineer_wiki_web.run_store import RunStore
+from engineer_wiki_web.settings import Settings
 
 
 def _workspace(tmp_path, monkeypatch):
