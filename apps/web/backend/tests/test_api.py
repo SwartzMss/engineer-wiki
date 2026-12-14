@@ -8,6 +8,7 @@ def _use_test_workspace(tmp_path, monkeypatch):
     import engineer_wiki_web.settings as settings_module
 
     monkeypatch.setattr(settings_module, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(settings_module, "DEFAULT_WORKSPACE_ROOT", Path("."))
 
 
 def _csrf_headers(client):
