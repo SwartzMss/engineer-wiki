@@ -10,6 +10,35 @@ def _use_test_workspace(tmp_path, monkeypatch):
     monkeypatch.setattr(settings_module, "PROJECT_ROOT", tmp_path)
 
 
+def _authenticated_client(tmp_path, monkeypatch, *, raw_source_ids=()):
+    from engineer_wiki_web.authorization import AuthorizationStore, Principal
+    from engineer_wiki_web.local_auth import LocalAuthStore
+    from engineer_wiki_web.run_store import RunStore
+
+    _use_test_workspace(tmp_path, monkeypatch)
+    store = RunStore.for_workspace(tmp_path)
+    auth = LocalAuthStore(store)
+    user = auth.create_initial_admin("wiki.admin", "correct horse battery staple")
+    client = TestClient(app, base_url="https://testserver")
+    login = client.post(
+        "/api/v1/auth/login",
+        headers={"Origin": "https://testserver"},
+        json={"username": "wiki.admin", "password": "correct horse battery staple"},
+    )
+    assert login.status_code == 200
+    principal = Principal.from_user(user)
+    acl = AuthorizationStore(store)
+    acl.grant_role(
+        principal, user["user_id"], "demo", "admin", "Automated API test setup",
+    )
+    for source_id in raw_source_ids:
+        acl.grant_raw_read(
+            principal, user["user_id"], "demo", source_id,
+            "Automated API test Raw access",
+        )
+    return client
+
+
 def test_health_endpoint():
     client = TestClient(app)
     response = client.get("/api/v1/health")
@@ -45,8 +74,7 @@ def test_skill_status_endpoint_reports_discovery_without_claiming_loaded(monkeyp
 
 
 def test_missing_config_does_not_crash(tmp_path, monkeypatch):
-    _use_test_workspace(tmp_path, monkeypatch)
-    client = TestClient(app)
+    client = _authenticated_client(tmp_path, monkeypatch)
 
     response = client.get("/api/v1/knowledge-bases")
     body = response.json()
@@ -61,8 +89,7 @@ def test_invalid_config_is_reported_without_crashing(tmp_path, monkeypatch):
     config_path = tmp_path / "config.yaml"
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text("schema_version: 99\nworkspace_root: .\nknowledge_bases: []\n", encoding="utf-8")
-    _use_test_workspace(tmp_path, monkeypatch)
-    client = TestClient(app)
+    client = _authenticated_client(tmp_path, monkeypatch)
 
     response = client.get("/api/v1/knowledge-bases")
     body = response.json()
@@ -120,7 +147,7 @@ def test_search_endpoint_returns_results_from_reader_snapshot(tmp_path, monkeypa
         },
     )
 
-    response = TestClient(app).get(
+    response = _authenticated_client(tmp_path, monkeypatch).get(
         "/api/v1/knowledge-bases/demo/search",
         params={"q": "startup"},
     )
@@ -147,7 +174,7 @@ def test_search_endpoint_rejects_a_changed_snapshot(tmp_path, monkeypatch):
         },
     )
 
-    response = TestClient(app).get(
+    response = _authenticated_client(tmp_path, monkeypatch).get(
         "/api/v1/knowledge-bases/demo/search",
         params={"q": "startup", "snapshot_id": "snapshot-old"},
     )
@@ -170,7 +197,7 @@ def test_search_endpoint_rejects_blank_queries(tmp_path, monkeypatch):
         },
     )
 
-    response = TestClient(app).get(
+    response = _authenticated_client(tmp_path, monkeypatch).get(
         "/api/v1/knowledge-bases/demo/search",
         params={"q": "   "},
     )
@@ -210,12 +237,13 @@ def _prepare_graph_endpoint(tmp_path, monkeypatch):
         "load_snapshot_data",
         lambda knowledge_base, workspace_root: _graph_snapshot(),
     )
+    return _authenticated_client(tmp_path, monkeypatch)
 
 
 def test_graph_endpoint_returns_reader_snapshot_relationships(tmp_path, monkeypatch):
-    _prepare_graph_endpoint(tmp_path, monkeypatch)
+    client = _prepare_graph_endpoint(tmp_path, monkeypatch)
 
-    response = TestClient(app).get(
+    response = client.get(
         "/api/v1/knowledge-bases/demo/graph",
         params={
             "page_id": "runtime.startup",
@@ -248,9 +276,9 @@ def test_graph_endpoint_returns_reader_snapshot_relationships(tmp_path, monkeypa
 
 
 def test_graph_endpoint_rejects_a_changed_snapshot(tmp_path, monkeypatch):
-    _prepare_graph_endpoint(tmp_path, monkeypatch)
+    client = _prepare_graph_endpoint(tmp_path, monkeypatch)
 
-    response = TestClient(app).get(
+    response = client.get(
         "/api/v1/knowledge-bases/demo/graph",
         params={"snapshot_id": "snapshot-old"},
     )
@@ -260,8 +288,7 @@ def test_graph_endpoint_rejects_a_changed_snapshot(tmp_path, monkeypatch):
 
 
 def test_graph_endpoint_validates_direction_depth_and_page_id(tmp_path, monkeypatch):
-    _prepare_graph_endpoint(tmp_path, monkeypatch)
-    client = TestClient(app)
+    client = _prepare_graph_endpoint(tmp_path, monkeypatch)
 
     invalid_direction = client.get(
         "/api/v1/knowledge-bases/demo/graph",
@@ -288,9 +315,9 @@ def test_graph_endpoint_validates_direction_depth_and_page_id(tmp_path, monkeypa
 
 
 def test_graph_endpoint_returns_404_for_unknown_knowledge_base(tmp_path, monkeypatch):
-    _prepare_graph_endpoint(tmp_path, monkeypatch)
+    client = _prepare_graph_endpoint(tmp_path, monkeypatch)
 
-    response = TestClient(app).get("/api/v1/knowledge-bases/missing/graph")
+    response = client.get("/api/v1/knowledge-bases/missing/graph")
 
     assert response.status_code == 404
 
@@ -300,9 +327,7 @@ def _prepare_run_api(tmp_path, monkeypatch):
     wiki = tmp_path / "knowledge/wiki"
     wiki.mkdir(parents=True)
     (wiki / "index.md").write_text("# Wiki", encoding="utf-8")
-    client = TestClient(app, base_url='https://testserver')
-    assert client.get('/api/v1/session').status_code == 200
-    return client
+    return _authenticated_client(tmp_path, monkeypatch)
 
 
 def _query_run_payload(client, idempotency_key="run-request-001"):
