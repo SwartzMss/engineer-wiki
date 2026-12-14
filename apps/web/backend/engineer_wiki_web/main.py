@@ -974,6 +974,7 @@ def create_run(
         store.interrupt_expired_leases()
         existing = store.find_idempotent_run(request, owner_id=owner_id)
         if existing is not None:
+            _require_run_raw_access(principal, existing)
             available = (
                 store.query_worker_available() if request.operation == "query"
                 else store.deepquery_worker_available()
@@ -1003,9 +1004,14 @@ def create_run(
                 config_snapshot=knowledge_base.model_dump(mode="json"), owner_id=owner_id,
             )
         else:
+            config_snapshot = knowledge_base.model_dump(mode="json")
+            config_snapshot["_authorization"] = {
+                "principal_id": principal.principal_id,
+                "raw_source_ids": sorted(source.id for source in authorized_knowledge_base.raw_sources),
+            }
             run, created = store.create_deepquery_run(
                 request,
-                config_snapshot=knowledge_base.model_dump(mode="json"), owner_id=owner_id,
+                config_snapshot=config_snapshot, owner_id=owner_id,
             )
     except ReaderError as error:
         raise _reader_error(error) from error
