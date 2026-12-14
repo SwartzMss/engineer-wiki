@@ -162,8 +162,9 @@ def _reader_error(error: ReaderError) -> HTTPException:
 
 
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}/snapshot")
-def get_snapshot(knowledge_base_id: str) -> dict:
+def get_snapshot(knowledge_base_id: str, request: Request) -> dict:
     settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
+    _require_kb_permission(request, knowledge_base_id, "kb.read")
     try:
         return read_snapshot(knowledge_base, settings.workspace_root)
     except ReaderError as error:
@@ -184,12 +185,14 @@ def _search_error(error: SearchError) -> HTTPException:
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}/search")
 def search_pages(
     knowledge_base_id: str,
+    request: Request,
     q: str = Query(...),
     limit: int = 20,
     offset: int = 0,
     snapshot_id: str | None = None,
 ) -> dict:
     settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
+    _require_kb_permission(request, knowledge_base_id, "kb.read")
     try:
         if snapshot_id is not None and (
             not snapshot_id.strip()
@@ -232,6 +235,7 @@ def _graph_error(error: GraphError) -> HTTPException:
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}/graph")
 def graph_pages(
     knowledge_base_id: str,
+    request: Request,
     page_id: str | None = Query(None, max_length=128),
     direction: str = "both",
     depth: int = Query(1, ge=1, le=2),
@@ -239,6 +243,7 @@ def graph_pages(
     snapshot_id: str | None = Query(None, max_length=128),
 ) -> dict:
     settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
+    _require_kb_permission(request, knowledge_base_id, "kb.read")
     try:
         if snapshot_id is not None and (
             not snapshot_id.strip()
@@ -267,8 +272,9 @@ def graph_pages(
 
 
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}/pages/{page_id}")
-def get_page(knowledge_base_id: str, page_id: str) -> dict:
+def get_page(knowledge_base_id: str, page_id: str, request: Request) -> dict:
     settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
+    _require_kb_permission(request, knowledge_base_id, "kb.read")
     try:
         return read_page(knowledge_base, settings.workspace_root, page_id)
     except ReaderError as error:
@@ -282,8 +288,10 @@ def get_asset(
     path: str = Query(..., min_length=1, max_length=1024),
     snapshot_id: str = Query(..., max_length=128),
     root_relative: bool = False,
+    request: Request = None,
 ) -> Response:
     settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
+    _require_kb_permission(request, knowledge_base_id, "kb.read")
     try:
         content, media_type = read_asset(
             knowledge_base,
