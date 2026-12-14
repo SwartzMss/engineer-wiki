@@ -767,6 +767,11 @@ class RunStore:
         raw_source_ids: set[str] = set()
 
         def collect_raw_sources(parent_result: dict) -> None:
+            if not isinstance(parent_result, dict):
+                raise RunStateConflict(
+                    "上轮 DeepQuery 结果结构无效，不能继续追问",
+                    "DEEPQUERY_PARENT_AUTHORIZATION_INVALID",
+                )
             sources = parent_result.get("raw_sources")
             if not isinstance(sources, list) or not sources:
                 raise RunStateConflict(
