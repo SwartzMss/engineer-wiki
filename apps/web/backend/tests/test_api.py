@@ -608,7 +608,7 @@ def test_create_deepquery_run_fails_closed_without_raw_source_authorization(tmp_
         "idempotency_key": "deepquery-api-002",
         "knowledge_base_id": "demo",
         "operation": "deepquery",
-        "input": {"question": "分析启动流程", "snapshot_id": TestClient(app).get("/api/v1/knowledge-bases/demo/snapshot").json()["snapshot_id"]},
+        "input": {"question": "分析启动流程", "snapshot_id": client.get("/api/v1/knowledge-bases/demo/snapshot").json()["snapshot_id"]},
     })
 
     assert response.status_code == 403
