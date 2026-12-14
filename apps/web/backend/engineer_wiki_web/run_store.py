@@ -548,6 +548,11 @@ class RunStore:
         """
         if not re.fullmatch(r"user_[0-9a-f]{32}", user_id):
             raise ValueError("本地账号 ID 格式无效")
+        with self._connection() as connection:
+            if connection.execute(
+                "SELECT 1 FROM browser_identities WHERE owner_id=?", (user_id,)
+            ).fetchone() is not None:
+                return user_id
         now = _timestamp()
         token_hash = hashlib.sha256(secrets.token_bytes(32)).hexdigest()
         with self._transaction() as connection:
