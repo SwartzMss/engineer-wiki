@@ -594,3 +594,19 @@ def test_agent_cannot_supply_server_owned_evidence_verification_fields():
                 "file_sha256": "b" * 64,
             }],
         })
+
+
+def test_worker_stops_when_raw_grant_is_revoked_during_acp_turn(tmp_path):
+    kb, store, settings = _setup(tmp_path)
+    run = _enqueue(store, kb, tmp_path, key="revoked-during-run")
+    host = Host(action=lambda: store.test_authorization.revoke_raw_read(
+        store.test_principal, store.test_user["user_id"], kb.knowledge_base_id,
+        "source-code", "Raw permission revoked during execution",
+    ))
+
+    result = _worker(tmp_path, store, settings, host).run_once()
+
+    assert result["run_id"] == run["run_id"]
+    assert result["execution_status"] == "failed"
+    assert "授权已撤销" in result["query_result"]["error"]
+    assert not host.workspace.exists()
