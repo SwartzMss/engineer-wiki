@@ -45,7 +45,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_credentials=False,
-    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "X-CSRF-Token"],
 )
 
@@ -80,44 +80,66 @@ def _load_catalog():
 
 
 @app.get("/api/v1/knowledge-bases")
-def list_knowledge_bases() -> dict:
+def list_knowledge_bases(
+    principal: Principal = Depends(_authenticated_principal),
+) -> dict:
     settings, result, entries = _load_catalog()
+    acl = _authorization_store()
+    visible = []
+    for entry in entries:
+        kb = entry["knowledge_base"]
+        knowledge_base_id = kb["knowledge_base_id"]
+        if not acl.has_kb_permission(principal, knowledge_base_id, "kb.read"):
+            continue
+        payload = dict(kb)
+        payload["raw_sources"] = [
+            source for source in payload.get("raw_sources", [])
+            if acl.has_raw_read(principal, knowledge_base_id, source["id"])
+        ]
+        visible.append({**payload, "validation": entry["validation"]})
     return {
         "config_status": result.status,
         "config_file": settings.config_display_path,
         "errors": result.errors,
-        "knowledge_bases": [
-            {
-                **entry["knowledge_base"],
-                "validation": entry["validation"],
-            }
-            for entry in entries
-        ],
+        "knowledge_bases": visible,
     }
 
 
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}")
-def get_knowledge_base(knowledge_base_id: str) -> dict:
+def get_knowledge_base(
+    knowledge_base_id: str,
+    principal: Principal = Depends(_authenticated_principal),
+) -> dict:
     settings, result, entries = _load_catalog()
     if result.config is None:
         raise HTTPException(
             status_code=503,
             detail={"config_status": result.status, "errors": result.errors},
         )
-
+    _require_kb_permission(principal, knowledge_base_id)
+    acl = _authorization_store()
     for entry in entries:
         if entry["knowledge_base"]["knowledge_base_id"] == knowledge_base_id:
+            payload = dict(entry["knowledge_base"])
+            payload["raw_sources"] = [
+                source for source in payload.get("raw_sources", [])
+                if acl.has_raw_read(principal, knowledge_base_id, source["id"])
+            ]
             return {
                 "config_file": settings.config_display_path,
-                **entry,
+                "knowledge_base": payload,
+                "validation": entry["validation"],
             }
     raise HTTPException(status_code=404, detail="Knowledge Base 不存在")
 
 
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}/deepquery-status")
-def get_deepquery_status(knowledge_base_id: str) -> dict:
-    """Report DeepQuery Skill and explicitly authorized Raw Source readiness."""
-    settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
+def get_deepquery_status(
+    knowledge_base_id: str,
+    principal: Principal = Depends(_authenticated_principal),
+) -> dict:
+    """Report only Raw Sources explicitly granted to the current Principal."""
+    settings, knowledge_base = _authorized_knowledge_base(knowledge_base_id, principal)
     return deepquery_status(knowledge_base, settings.workspace_root)
 
 
@@ -152,8 +174,11 @@ def _reader_error(error: ReaderError) -> HTTPException:
 
 
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}/snapshot")
-def get_snapshot(knowledge_base_id: str) -> dict:
-    settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
+def get_snapshot(
+    knowledge_base_id: str,
+    principal: Principal = Depends(_authenticated_principal),
+) -> dict:
+    settings, knowledge_base = _authorized_knowledge_base(knowledge_base_id, principal)
     try:
         return read_snapshot(knowledge_base, settings.workspace_root)
     except ReaderError as error:
@@ -178,8 +203,9 @@ def search_pages(
     limit: int = 20,
     offset: int = 0,
     snapshot_id: str | None = None,
+    principal: Principal = Depends(_authenticated_principal),
 ) -> dict:
-    settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
+    settings, knowledge_base = _authorized_knowledge_base(knowledge_base_id, principal)
     try:
         if snapshot_id is not None and (
             not snapshot_id.strip()
@@ -227,8 +253,9 @@ def graph_pages(
     depth: int = Query(1, ge=1, le=2),
     limit: int = Query(100, ge=1, le=200),
     snapshot_id: str | None = Query(None, max_length=128),
+    principal: Principal = Depends(_authenticated_principal),
 ) -> dict:
-    settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
+    settings, knowledge_base = _authorized_knowledge_base(knowledge_base_id, principal)
     try:
         if snapshot_id is not None and (
             not snapshot_id.strip()
@@ -257,8 +284,11 @@ def graph_pages(
 
 
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}/pages/{page_id}")
-def get_page(knowledge_base_id: str, page_id: str) -> dict:
-    settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
+def get_page(
+    knowledge_base_id: str, page_id: str,
+    principal: Principal = Depends(_authenticated_principal),
+) -> dict:
+    settings, knowledge_base = _authorized_knowledge_base(knowledge_base_id, principal)
     try:
         return read_page(knowledge_base, settings.workspace_root, page_id)
     except ReaderError as error:
@@ -272,8 +302,9 @@ def get_asset(
     path: str = Query(..., min_length=1, max_length=1024),
     snapshot_id: str = Query(..., max_length=128),
     root_relative: bool = False,
+    principal: Principal = Depends(_authenticated_principal),
 ) -> Response:
-    settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
+    settings, knowledge_base = _authorized_knowledge_base(knowledge_base_id, principal)
     try:
         content, media_type = read_asset(
             knowledge_base,
@@ -447,6 +478,50 @@ def _authorization_error(error: AuthorizationDenied) -> HTTPException:
         status_code=403,
         detail={"code": "PERMISSION_DENIED", "permission": error.permission},
     )
+
+
+def _require_kb_permission(
+    principal: Principal, knowledge_base_id: str, permission: str = "kb.read",
+) -> None:
+    try:
+        _authorization_store().require_kb_permission(principal, knowledge_base_id, permission)
+    except AuthorizationDenied as error:
+        raise _authorization_error(error) from error
+    except (RunStoreError, OSError, sqlite3.Error) as error:
+        raise _run_store_http_error(error) from error
+
+
+def _authorized_knowledge_base(
+    knowledge_base_id: str, principal: Principal,
+):
+    settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
+    _require_kb_permission(principal, knowledge_base_id)
+    acl = _authorization_store()
+    allowed_sources = [
+        source for source in knowledge_base.raw_sources
+        if acl.has_raw_read(principal, knowledge_base_id, source.id)
+    ]
+    return settings, knowledge_base.model_copy(update={"raw_sources": allowed_sources})
+
+
+def _require_run_raw_access(principal: Principal, run: dict) -> None:
+    if run.get("operation") != "deepquery":
+        return
+    result = run.get("query_result")
+    if not isinstance(result, dict):
+        return
+    sources = result.get("raw_sources", [])
+    if not isinstance(sources, list):
+        raise HTTPException(status_code=403, detail={"code": "PERMISSION_DENIED", "permission": "raw.read"})
+    acl = _authorization_store()
+    for source in sources:
+        source_id = source.get("source_id") if isinstance(source, dict) else None
+        if not isinstance(source_id, str):
+            raise HTTPException(status_code=403, detail={"code": "PERMISSION_DENIED", "permission": "raw.read"})
+        try:
+            acl.require_raw_read(principal, run["knowledge_base_id"], source_id)
+        except AuthorizationDenied as error:
+            raise _authorization_error(error) from error
 
 
 def _check_auth_origin(request: Request) -> None:
