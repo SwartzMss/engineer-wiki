@@ -24,7 +24,10 @@ from .reader import (
 from .graph import GraphError, build_graph
 from .search import SearchError, search_snapshot
 from .run_models import ChatCreateRequest, DeepQueryRunCreateRequest, RunCreateRequest
-from .local_auth import (AuthenticationError, LocalAuthStore, LoginRateLimited, LoginRequest)
+from .local_auth import (
+    AuthenticationError, CreateUserRequest, LocalAuthStore, LoginRateLimited,
+    LoginRequest, PasswordResetRequest, UserEnabledRequest,
+)
 from .authorization import (AuthorizationDenied, AuthorizationStore, Principal, RawGrantRequest, RoleAssignmentRequest, SpecialPermissionRequest)
 from .run_store import (
     IdempotencyConflict,
@@ -797,6 +800,80 @@ def revoke_special_knowledge_base_permission(
         raise HTTPException(status_code=422, detail={"code": "INVALID_AUTHORIZATION", "message": str(error)}) from error
     return {"revoked": revoked, "user_id": user_id, "knowledge_base_id": knowledge_base_id,
             "permission": permission}
+
+
+@app.get("/api/v1/admin/users")
+def list_admin_users(
+    actor: Principal = Depends(_authenticated_principal),
+) -> dict:
+    if not actor.is_system_admin:
+        raise HTTPException(status_code=403, detail={"code": "PERMISSION_DENIED", "permission": "system.admin"})
+    return {"users": _auth_store().list_users()}
+
+
+@app.post("/api/v1/admin/users", status_code=201)
+def create_admin_user(
+    payload: CreateUserRequest, request: Request,
+    actor: Principal = Depends(_authenticated_principal),
+) -> dict:
+    if not actor.is_system_admin:
+        raise HTTPException(status_code=403, detail={"code": "PERMISSION_DENIED", "permission": "system.admin"})
+    _, csrf_cookie_name = _auth_cookie_names(request)
+    _check_auth_csrf(request, csrf_cookie_name)
+    try:
+        user = _auth_store().create_user(
+            payload.username, payload.password, actor_principal_id=actor.principal_id,
+            reason=payload.reason, display_name=payload.display_name, is_admin=payload.is_admin,
+        )
+    except AuthenticationError as error:
+        raise HTTPException(status_code=409, detail={"code": "USER_ALREADY_EXISTS", "message": str(error)}) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail={"code": "INVALID_USER", "message": str(error)}) from error
+    return {"user": user}
+
+
+@app.patch("/api/v1/admin/users/{user_id}")
+def update_admin_user(
+    user_id: str, payload: UserEnabledRequest, request: Request,
+    actor: Principal = Depends(_authenticated_principal),
+) -> dict:
+    if not actor.is_system_admin:
+        raise HTTPException(status_code=403, detail={"code": "PERMISSION_DENIED", "permission": "system.admin"})
+    _, csrf_cookie_name = _auth_cookie_names(request)
+    _check_auth_csrf(request, csrf_cookie_name)
+    if not re.fullmatch(r"user_[0-9a-f]{32}", user_id):
+        raise HTTPException(status_code=404, detail={"code": "USER_NOT_FOUND"})
+    try:
+        user = _auth_store().set_user_enabled(
+            user_id, payload.enabled, actor_principal_id=actor.principal_id, reason=payload.reason,
+        )
+    except AuthenticationError as error:
+        raise HTTPException(status_code=404, detail={"code": "USER_NOT_FOUND"}) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail={"code": "INVALID_USER_STATE", "message": str(error)}) from error
+    return {"user": user}
+
+
+@app.post("/api/v1/admin/users/{user_id}/password-reset")
+def reset_admin_user_password(
+    user_id: str, payload: PasswordResetRequest, request: Request,
+    actor: Principal = Depends(_authenticated_principal),
+) -> dict:
+    if not actor.is_system_admin:
+        raise HTTPException(status_code=403, detail={"code": "PERMISSION_DENIED", "permission": "system.admin"})
+    _, csrf_cookie_name = _auth_cookie_names(request)
+    _check_auth_csrf(request, csrf_cookie_name)
+    if not re.fullmatch(r"user_[0-9a-f]{32}", user_id):
+        raise HTTPException(status_code=404, detail={"code": "USER_NOT_FOUND"})
+    try:
+        user = _auth_store().reset_password(
+            user_id, payload.password, actor_principal_id=actor.principal_id, reason=payload.reason,
+        )
+    except AuthenticationError as error:
+        raise HTTPException(status_code=404, detail={"code": "USER_NOT_FOUND"}) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail={"code": "INVALID_PASSWORD", "message": str(error)}) from error
+    return {"user": user, "sessions_revoked": True}
 
 
 @app.get("/api/v1/admin/audit-events")
