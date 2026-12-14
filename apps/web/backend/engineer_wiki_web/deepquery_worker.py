@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .acp_client import AcpFailure, HostStopUnconfirmed, QueryCancelled, parse_final_answer, run_turn
 from .acp_process import SessionPersistenceError
 from .config import load_config
+from .authorization import AuthorizationDenied, AuthorizationStore
 from .deepquery import deepquery_status
 from .deepquery_snapshot import (
     MAX_MATERIALIZED_BYTES_PER_RUN,
@@ -576,7 +577,7 @@ class DeepQueryWorker:
         if self.settings.workspace_root.resolve() != self.root:
             raise ValueError("Worker 与配置的授权工作区不一致")
 
-    def verify_authorization(self, kb: KnowledgeBase):
+    def verify_authorization(self, kb: KnowledgeBase, run_id: str) -> KnowledgeBase:
         config = load_config(self.settings).config
         if config is None:
             raise QueryFailure("知识库配置不可用，请检查 YAML 后重试")
@@ -584,10 +585,33 @@ class DeepQueryWorker:
                         if item.knowledge_base_id == kb.knowledge_base_id), None)
         if current is None or current.path != kb.path or current.raw_sources != kb.raw_sources:
             raise QueryFailure("知识库或 Raw Source 授权配置已变化，请重新提交 DeepQuery")
-        readiness = deepquery_status(current, self.root)
+
+        authorization = AuthorizationStore(self.store)
+        if authorization.has_accounts():
+            owner_id = self.store.get_run_owner_id(run_id)
+            principal = authorization.principal_for_user_id(owner_id)
+            if principal is None:
+                raise QueryFailure("DeepQuery 发起账号已停用或不存在")
+            try:
+                authorization.require_kb_permission(principal, current.knowledge_base_id, "kb.read")
+            except AuthorizationDenied as error:
+                raise QueryFailure("DeepQuery 发起账号已失去知识库读取权限") from error
+            visible_sources = authorization.authorized_raw_sources(principal, current)
+        else:
+            visible_sources = current.raw_sources
+
+        # The Worker only receives source definitions for which this Run owner
+        # currently has raw.read. Unauthorised paths never enter its Raw Catalog.
+        authorized_kb = current.model_copy(update={"raw_sources": visible_sources})
+        readiness = deepquery_status(authorized_kb, self.root)
         if not readiness["ready"]:
             raise QueryFailure(readiness["message"])
-        return current
+        return authorized_kb
+
+    def require_raw_source_access(self, kb: KnowledgeBase, run_id: str, source_id: str) -> None:
+        authorized_kb = self.verify_authorization(kb, run_id)
+        if source_id not in {source.id for source in authorized_kb.raw_sources}:
+            raise QueryFailure(f"RAW_ACCESS_DENIED：当前账号没有 Raw Source {source_id} 的读取权限")
 
     def close(self):
         self.store.withdraw_deepquery_worker(self.worker_id)
@@ -606,8 +630,8 @@ class DeepQueryWorker:
         try:
             control.checkpoint(force=True)
             request, config = self.store.turn_inputs(run_id, self.worker_id)
-            kb = KnowledgeBase.model_validate(config)
-            kb = self.verify_authorization(kb)
+            kb_config = KnowledgeBase.model_validate(config)
+            kb = self.verify_authorization(kb_config, run_id)
             control.progress("snapshotting", "正在固定本轮 Wiki 与授权 Raw Source 版本。")
             wiki = load_snapshot_data(kb, self.root, checkpoint=control.checkpoint, use_cache=False)
             if request["input"]["snapshot_id"] != wiki["snapshot_id"]:
@@ -636,7 +660,7 @@ class DeepQueryWorker:
             cleanup_raw_snapshot(raw_catalog_root)
             # ACP sees only the composed view; original source paths remain in the Worker.
             set_tree_readonly(run_root)
-            self.verify_authorization(kb)
+            self.verify_authorization(kb_config, run_id)
             control.checkpoint(force=True)
             self.store.mark_running(run_id, self.worker_id)
             phase = "TRAE ACP DeepQuery"
@@ -665,13 +689,13 @@ class DeepQueryWorker:
                     if search_rounds >= MAX_SEARCH_ROUNDS:
                         raise QueryFailure("DeepQuery 搜索轮数超过安全上限，未能完成调查")
                     search_batch = DeepQuerySearchBatch.model_validate(raw)
-                    search_results = [
-                        search_raw_source(
+                    search_results = []
+                    for item in search_batch.searches:
+                        self.require_raw_source_access(kb_config, run_id, item.source_id)
+                        search_results.append(search_raw_source(
                             raw_catalog, item.source_id, item.query, item.path_prefix,
                             item.max_results, checkpoint=control.checkpoint,
-                        )
-                        for item in search_batch.searches
-                    ]
+                        ))
                     search_rounds += 1
                     control.progress(
                         "searching",
@@ -716,6 +740,7 @@ class DeepQueryWorker:
                 try:
                     for source_id, relative_path in requested:
                         control.checkpoint()
+                        self.require_raw_source_access(kb_config, run_id, source_id)
                         loaded = materialize_raw_file(
                             raw_catalog, source_id, relative_path, raw_view,
                             checkpoint=control.checkpoint,
@@ -750,9 +775,11 @@ class DeepQueryWorker:
             verified_citations = verify_deepquery_citations(
                 answer, raw_manifest, raw_view,
             )
+            for citation in verified_citations:
+                self.require_raw_source_access(kb_config, run_id, citation["source_id"])
             if answer.outcome == "PASS" and not verified_citations:
                 raise ValueError("PASS 必须包含至少一条已验证的 Raw Source 证据")
-            self.verify_authorization(kb)
+            self.verify_authorization(kb_config, run_id)
             control.checkpoint(force=True)
             control.progress("validating", "正在保存调查结果及原始证据定位。")
             result = answer.model_dump()
