@@ -400,3 +400,20 @@ def test_trae_acp_host_stops_after_one_failed_json_repair(tmp_path, monkeypatch)
 
     assert len(calls) == 2
     assert calls[1]["expected_session"] == "acp-session"
+
+
+def test_query_worker_stops_when_kb_read_role_is_revoked_during_acp(tmp_path):
+    kb, store = _setup(tmp_path)
+    run = _enqueue(store, kb, key="revoked-reader")
+    host = Host(action=lambda: AuthorizationStore(store).revoke_role(
+        store.test_principal, store.test_user["user_id"], kb.knowledge_base_id,
+        "reader", "Reader access revoked during query",
+    ))
+
+    result = _worker(tmp_path, store, host, "worker").run_once()
+
+    assert result["run_id"] == run["run_id"]
+    assert result["execution_status"] == "failed"
+    events = store.list_events(run["run_id"])["events"]
+    assert any("读取权限已撤销" in event["message"] for event in events)
+    assert all(not view.exists() for view in host.views)
