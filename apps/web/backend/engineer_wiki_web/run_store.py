@@ -860,6 +860,12 @@ class RunStore:
             row = self._get_row(connection, run_id, owner_id)
             return self._public_run(row)
 
+    def get_run_owner_id(self, run_id: str) -> str:
+        """Return the immutable owner key for trusted in-process Worker authorization."""
+        with self._connection() as connection:
+            row = self._get_row(connection, run_id)
+            return str(row["owner_id"])
+
     @staticmethod
     def _deepquery_session_rows(connection, knowledge_base_id: str, owner_id: str):
         rows = connection.execute(
