@@ -927,9 +927,12 @@ def get_deepquery_session(
 @app.post("/api/v1/knowledge-bases/{knowledge_base_id}/chats", status_code=201)
 def create_chat(
     knowledge_base_id: str, request: ChatCreateRequest,
+    http_request: Request,
     principal: Principal = Depends(_authenticated_principal),
 ) -> dict:
     owner_id = principal.principal_id
+    _, csrf_cookie_name = _auth_cookie_names(http_request)
+    _check_auth_csrf(http_request, csrf_cookie_name)
     settings, kb = _authorized_knowledge_base(knowledge_base_id, principal)
     try:
         snapshot = load_snapshot_data(kb, settings.workspace_root)
@@ -963,9 +966,12 @@ def get_chat(
 @app.post("/api/v1/runs", status_code=202)
 def create_run(
     request: RunCreateRequest | DeepQueryRunCreateRequest,
+    http_request: Request,
     principal: Principal = Depends(_authenticated_principal),
 ) -> dict:
     owner_id = principal.principal_id
+    _, csrf_cookie_name = _auth_cookie_names(http_request)
+    _check_auth_csrf(http_request, csrf_cookie_name)
     settings, knowledge_base = _load_reader_knowledge_base(request.knowledge_base_id)
     _require_kb_permission(principal, request.knowledge_base_id)
     authorized_knowledge_base = _authorized_knowledge_base(request.knowledge_base_id, principal)[1]
@@ -1151,9 +1157,12 @@ def get_run_events(
 @app.post("/api/v1/runs/{run_id}/cancel")
 def cancel_run(
     run_id: str,
+    http_request: Request,
     principal: Principal = Depends(_authenticated_principal),
 ) -> dict:
     owner_id = principal.principal_id
+    _, csrf_cookie_name = _auth_cookie_names(http_request)
+    _check_auth_csrf(http_request, csrf_cookie_name)
     settings = Settings.from_project()
     store = _load_run_store(settings)
     try:
