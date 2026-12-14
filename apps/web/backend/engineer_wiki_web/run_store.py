@@ -783,10 +783,11 @@ class RunStore:
 
     def get_deepquery_parent_context(
         self, parent_run_id: str, knowledge_base_id: str, snapshot_id: str,
+        *, owner_id: str | None = None,
     ) -> dict:
         with self._connection() as connection:
             return self._validate_deepquery_parent(
-                connection, parent_run_id, knowledge_base_id, snapshot_id,
+                connection, parent_run_id, knowledge_base_id, snapshot_id, owner_id,
             )
 
     def create_deepquery_run(
@@ -854,6 +855,16 @@ class RunStore:
                 stage="finished", message="DeepQuery 已结束。",
             )
             return self._public_run(self._get_row(connection, run_id))
+
+    def get_run_owner_id(self, run_id: str) -> str:
+        """Return the trusted persisted owner identity for an internal Worker."""
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT owner_id FROM runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+        if row is None:
+            raise RunNotFound("Run 不存在")
+        return str(row["owner_id"])
 
     def get_run(self, run_id: str, *, owner_id: str | None = None) -> dict:
         with self._connection() as connection:
