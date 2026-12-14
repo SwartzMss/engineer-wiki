@@ -621,13 +621,16 @@ def auth_session(request: Request) -> Response:
     except (RunStoreError, OSError, sqlite3.Error) as error:
         raise _run_store_http_error(error) from error
     if user is None:
-        response = JSONResponse({"authenticated": False}, headers={"Cache-Control": "no-store"})
+        response = JSONResponse(
+            {"authenticated": False, "setup_required": not _authorization_store().has_accounts()},
+            headers={"Cache-Control": "no-store"},
+        )
         response.delete_cookie(cookie_name, path="/")
         response.delete_cookie(csrf_cookie_name, path="/")
         return response
     csrf_token = request.cookies.get(csrf_cookie_name) or secrets.token_urlsafe(32)
     response = JSONResponse(
-        {"authenticated": True, "user": user, "csrf_token": csrf_token},
+        {"authenticated": True, "setup_required": False, "user": user, "csrf_token": csrf_token},
         headers={"Cache-Control": "no-store"},
     )
     if not request.cookies.get(csrf_cookie_name):
@@ -810,11 +813,10 @@ def get_authorization_audit_events(
 async def prevent_private_response_caching(request: Request, call_next):
     response = await call_next(request)
     path = request.url.path
-    if path.startswith(("/api/v1/chats/", "/api/v1/runs", "/api/v1/session",
-                        "/api/v1/auth/", "/api/v1/admin/")) or (
-        path.startswith("/api/v1/knowledge-bases/") and
-        ("/chats" in path or "/deepquery-sessions" in path)
-    ):
+    if path.startswith((
+        "/api/v1/chats/", "/api/v1/runs", "/api/v1/session",
+        "/api/v1/auth/", "/api/v1/admin/", "/api/v1/knowledge-bases",
+    )):
         response.headers["Cache-Control"] = "no-store"
         response.headers.add_vary_header("Cookie")
     return response
