@@ -608,5 +608,6 @@ def test_worker_stops_when_raw_grant_is_revoked_during_acp_turn(tmp_path):
 
     assert result["run_id"] == run["run_id"]
     assert result["execution_status"] == "failed"
-    assert "授权已撤销" in result["query_result"]["error"]
+    events = store.list_events(run["run_id"])["events"]
+    assert any("授权已撤销" in event["message"] for event in events)
     assert not host.workspace.exists()
