@@ -540,6 +540,25 @@ class RunStore:
                 (digest, _timestamp())).fetchone()
             return row["owner_id"] if row is not None else None
 
+    def ensure_account_owner(self, user_id: str) -> str:
+        """Create an uncredentialed FK owner row for an authenticated local account.
+
+        The random token digest is intentionally never returned or used as a
+        browser credential. Authentication remains exclusively in auth_sessions.
+        """
+        if not re.fullmatch(r"user_[0-9a-f]{32}", user_id):
+            raise ValueError("本地账号 ID 格式无效")
+        now = _timestamp()
+        token_hash = hashlib.sha256(secrets.token_bytes(32)).hexdigest()
+        with self._transaction() as connection:
+            connection.execute(
+                """INSERT OR IGNORE INTO browser_identities
+                   (owner_id,token_hash,created_at,last_seen_at,expires_at,revoked_at)
+                   VALUES (?,?,?,?,?,NULL)""",
+                (user_id, token_hash, now, now, "9999-12-31T23:59:59.999Z"),
+            )
+        return user_id
+
     def open_browser_identity(self, token: str | None) -> str:
         now = _now()
         timestamp = _timestamp(now)
