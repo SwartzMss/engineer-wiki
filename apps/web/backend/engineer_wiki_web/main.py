@@ -885,7 +885,7 @@ def list_chats(
     knowledge_base_id: str,
     principal: Principal = Depends(_authenticated_principal),
 ) -> dict:
-    owner_id = principal.principal_id
+    owner_id = principal.user_id
     settings, _ = _authorized_knowledge_base(knowledge_base_id, principal)
     try:
         return {"chats": _load_run_store(settings).list_chats(knowledge_base_id, owner_id=owner_id)}
@@ -898,7 +898,7 @@ def list_deepquery_sessions(
     knowledge_base_id: str,
     principal: Principal = Depends(_authenticated_principal),
 ) -> dict:
-    owner_id = principal.principal_id
+    owner_id = principal.user_id
     settings, _ = _authorized_knowledge_base(knowledge_base_id, principal)
     try:
         store = _load_run_store(settings)
@@ -913,7 +913,7 @@ def get_deepquery_session(
     knowledge_base_id: str, session_id: str,
     principal: Principal = Depends(_authenticated_principal),
 ) -> dict:
-    owner_id = principal.principal_id
+    owner_id = principal.user_id
     settings, _ = _authorized_knowledge_base(knowledge_base_id, principal)
     try:
         store = _load_run_store(settings)
@@ -933,7 +933,7 @@ def create_chat(
     http_request: Request,
     principal: Principal = Depends(_authenticated_principal),
 ) -> dict:
-    owner_id = principal.principal_id
+    owner_id = principal.user_id
     _, csrf_cookie_name = _auth_cookie_names(http_request)
     _check_auth_csrf(http_request, csrf_cookie_name)
     settings, kb = _authorized_knowledge_base(knowledge_base_id, principal)
@@ -953,7 +953,7 @@ def get_chat(
     chat_id: str, after_turn: int = Query(default=0, ge=0, le=100),
     principal: Principal = Depends(_authenticated_principal),
 ) -> dict:
-    owner_id = principal.principal_id
+    owner_id = principal.user_id
     store = _load_run_store(Settings.from_project())
     try:
         store.interrupt_expired_leases()
@@ -972,7 +972,7 @@ def create_run(
     http_request: Request,
     principal: Principal = Depends(_authenticated_principal),
 ) -> dict:
-    owner_id = principal.principal_id
+    owner_id = principal.user_id
     _, csrf_cookie_name = _auth_cookie_names(http_request)
     _check_auth_csrf(http_request, csrf_cookie_name)
     settings, knowledge_base = _load_reader_knowledge_base(request.knowledge_base_id)
@@ -1045,7 +1045,7 @@ def get_run(
     run_id: str,
     principal: Principal = Depends(_authenticated_principal),
 ) -> dict:
-    owner_id = principal.principal_id
+    owner_id = principal.user_id
     settings = Settings.from_project()
     store = _load_run_store(settings)
     try:
@@ -1072,7 +1072,7 @@ def get_deepquery_evidence_preview(
     run_id: str, evidence_id: str,
     principal: Principal = Depends(_authenticated_principal),
 ) -> dict:
-    owner_id = principal.principal_id
+    owner_id = principal.user_id
     """Return only the bounded excerpt retained from this completed Run's verified snapshot."""
     if not re.fullmatch(r"[0-9a-f]{64}", evidence_id):
         raise HTTPException(status_code=404, detail={"code": "EVIDENCE_NOT_FOUND"})
@@ -1137,7 +1137,7 @@ def get_run_events(
     limit: int = Query(100, ge=1, le=500),
     principal: Principal = Depends(_authenticated_principal),
 ) -> dict:
-    owner_id = principal.principal_id
+    owner_id = principal.user_id
     settings = Settings.from_project()
     store = _load_run_store(settings)
     try:
@@ -1163,7 +1163,7 @@ def cancel_run(
     http_request: Request,
     principal: Principal = Depends(_authenticated_principal),
 ) -> dict:
-    owner_id = principal.principal_id
+    owner_id = principal.user_id
     _, csrf_cookie_name = _auth_cookie_names(http_request)
     _check_auth_csrf(http_request, csrf_cookie_name)
     settings = Settings.from_project()
