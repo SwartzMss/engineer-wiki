@@ -577,7 +577,7 @@ class DeepQueryWorker:
         if self.settings.workspace_root.resolve() != self.root:
             raise ValueError("Worker 与配置的授权工作区不一致")
 
-    def verify_authorization(self, kb: KnowledgeBase, run_id: str) -> KnowledgeBase:
+    def _authorization_context(self, kb: KnowledgeBase, run_id: str):
         config = load_config(self.settings).config
         if config is None:
             raise QueryFailure("知识库配置不可用，请检查 YAML 后重试")
@@ -587,6 +587,7 @@ class DeepQueryWorker:
             raise QueryFailure("知识库或 Raw Source 授权配置已变化，请重新提交 DeepQuery")
 
         authorization = AuthorizationStore(self.store)
+        principal = None
         if authorization.has_accounts():
             owner_id = self.store.get_run_owner_id(run_id)
             principal = authorization.principal_for_user_id(owner_id)
@@ -596,10 +597,14 @@ class DeepQueryWorker:
                 authorization.require_kb_permission(principal, current.knowledge_base_id, "kb.read")
             except AuthorizationDenied as error:
                 raise QueryFailure("DeepQuery 发起账号已失去知识库读取权限") from error
-            visible_sources = authorization.authorized_raw_sources(principal, current)
-        else:
-            visible_sources = current.raw_sources
+        return current, principal, authorization
 
+    def verify_authorization(self, kb: KnowledgeBase, run_id: str) -> KnowledgeBase:
+        current, principal, authorization = self._authorization_context(kb, run_id)
+        visible_sources = (
+            authorization.authorized_raw_sources(principal, current)
+            if principal is not None else current.raw_sources
+        )
         # The Worker only receives source definitions for which this Run owner
         # currently has raw.read. Unauthorised paths never enter its Raw Catalog.
         authorized_kb = current.model_copy(update={"raw_sources": visible_sources})
@@ -609,9 +614,14 @@ class DeepQueryWorker:
         return authorized_kb
 
     def require_raw_source_access(self, kb: KnowledgeBase, run_id: str, source_id: str) -> None:
-        authorized_kb = self.verify_authorization(kb, run_id)
-        if source_id not in {source.id for source in authorized_kb.raw_sources}:
-            raise QueryFailure(f"RAW_ACCESS_DENIED：当前账号没有 Raw Source {source_id} 的读取权限")
+        current, principal, authorization = self._authorization_context(kb, run_id)
+        if source_id not in {source.id for source in current.raw_sources}:
+            raise QueryFailure(f"RAW_SOURCE_NOT_FOUND：Raw Source {source_id} 不在当前知识库配置中")
+        if principal is not None:
+            try:
+                authorization.require_raw_read(principal, current.knowledge_base_id, source_id)
+            except AuthorizationDenied as error:
+                raise QueryFailure(f"RAW_ACCESS_DENIED：当前账号没有 Raw Source {source_id} 的读取权限") from error
 
     def require_result_raw_access(self, kb: KnowledgeBase, run_id: str, result: dict) -> None:
         for collection_name in ("raw_sources", "citations"):
