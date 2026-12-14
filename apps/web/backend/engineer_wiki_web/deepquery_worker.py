@@ -625,13 +625,22 @@ class DeepQueryWorker:
             control.checkpoint(force=True)
             request, config = self.store.turn_inputs(run_id, self.worker_id)
             owner_id = self.store.get_run_owner_id(run_id)
+            authorization_snapshot = config.pop("_authorization", None)
             authorization = AuthorizationStore(self.store)
             principal = authorization.resolve_principal_id(owner_id)
             if principal is None:
                 raise QueryFailure("DeepQuery 需要有效的本地账号身份；历史匿名会话不能读取 Raw Source")
+            if (not isinstance(authorization_snapshot, dict)
+                    or authorization_snapshot.get("principal_id") != principal.principal_id):
+                raise QueryFailure("DeepQuery 缺少有效的服务端授权快照")
+            raw_source_ids = authorization_snapshot.get("raw_source_ids")
+            if (not isinstance(raw_source_ids, list) or not raw_source_ids
+                    or not all(isinstance(item, str) for item in raw_source_ids)
+                    or len(set(raw_source_ids)) != len(raw_source_ids)):
+                raise QueryFailure("DeepQuery 授权快照中的 Raw Source 列表无效")
+            authorized_source_ids = set(raw_source_ids)
             configured_kb = KnowledgeBase.model_validate(config)
-            kb = self.verify_authorization(configured_kb, principal)
-            authorized_source_ids = {source.id for source in kb.raw_sources}
+            kb = self.verify_authorization(configured_kb, principal, authorized_source_ids)
 
             def authorization_checkpoint() -> None:
                 control.checkpoint()
@@ -682,9 +691,22 @@ class DeepQueryWorker:
             parent_context = None
             parent_run_id = request["input"].get("parent_run_id")
             if parent_run_id:
+                authorization_checkpoint()
                 parent_context = self.store.get_deepquery_parent_context(
                     parent_run_id, kb.knowledge_base_id, wiki["snapshot_id"], owner_id=owner_id,
                 )
+                parent_sources = (
+                    parent_context.get("result", {}).get("raw_sources", [])
+                    if isinstance(parent_context.get("result"), dict) else []
+                )
+                if not isinstance(parent_sources, list):
+                    raise QueryFailure("上轮 DeepQuery 的 Raw 授权记录无效")
+                for item in parent_sources:
+                    source_id = item.get("source_id") if isinstance(item, dict) else None
+                    if not isinstance(source_id, str) or not authorization.has_raw_read(
+                        principal, kb.knowledge_base_id, source_id,
+                    ):
+                        raise QueryFailure("上轮 DeepQuery 使用的 Raw Source 授权已撤销")
             prompt = make_deepquery_prompt(
                 request["input"]["question"], wiki["snapshot_id"], raw_manifest,
                 parent_context=parent_context,
