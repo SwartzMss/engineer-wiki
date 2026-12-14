@@ -601,7 +601,7 @@ def login(payload: LoginRequest, request: Request) -> Response:
             detail={"code": "INVALID_CREDENTIALS", "message": "用户名或密码错误"},
         ) from error
     response = JSONResponse(
-        {"authenticated": True, "user": session.user, "csrf_token": session.csrf_token},
+        {"authenticated": True, "setup_required": False, "user": session.user, "csrf_token": session.csrf_token},
         headers={"Cache-Control": "no-store"},
     )
     secure = cookie_name == _AUTH_COOKIE
