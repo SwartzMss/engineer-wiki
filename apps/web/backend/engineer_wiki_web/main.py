@@ -24,7 +24,7 @@ from .reader import (
 from .graph import GraphError, build_graph
 from .search import SearchError, search_snapshot
 from .run_models import ChatCreateRequest, DeepQueryRunCreateRequest, RunCreateRequest
-from .local_auth import (AuthenticationError, LocalAuthStore, LoginRateLimited, LoginRequest)
+from .local_auth import (AuthenticationError, LocalAuthStore, LoginRateLimited, LoginRequest, UserCreateRequest, UserEnabledRequest, UserPasswordResetRequest)
 from .authorization import (AuthorizationDenied, AuthorizationStore, Principal, RawGrantRequest, RoleAssignmentRequest, SpecialPermissionRequest)
 from .run_store import (
     IdempotencyConflict,
@@ -554,6 +554,84 @@ def get_authenticated_principal(
         roles = _authorization_store().roles_for(principal, knowledge_base_id)
     return {"principal": principal.public_dict(), "knowledge_base_id": knowledge_base_id,
             "roles": roles}
+
+
+def _require_system_admin(principal: Principal) -> None:
+    if not principal.is_system_admin:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "PERMISSION_DENIED", "permission": "system.admin"},
+        )
+
+
+@app.get("/api/v1/admin/users")
+def list_local_users(
+    actor: Principal = Depends(_authenticated_principal),
+) -> dict:
+    _require_system_admin(actor)
+    return {"users": _auth_store().list_users()}
+
+
+@app.post("/api/v1/admin/users", status_code=201)
+def create_local_user(
+    payload: UserCreateRequest, request: Request,
+    actor: Principal = Depends(_authenticated_principal),
+) -> dict:
+    _require_system_admin(actor)
+    _, csrf_cookie_name = _auth_cookie_names(request)
+    _check_auth_csrf(request, csrf_cookie_name)
+    try:
+        user = _auth_store().create_user(
+            payload.username, payload.password, payload.display_name,
+        )
+    except (AuthenticationError, ValueError) as error:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "INVALID_USER", "message": str(error)},
+        ) from error
+    return {"user": user}
+
+
+@app.patch("/api/v1/admin/users/{user_id}")
+def set_local_user_enabled(
+    user_id: str, payload: UserEnabledRequest, request: Request,
+    actor: Principal = Depends(_authenticated_principal),
+) -> dict:
+    _require_system_admin(actor)
+    _, csrf_cookie_name = _auth_cookie_names(request)
+    _check_auth_csrf(request, csrf_cookie_name)
+    if not re.fullmatch(r"user_[0-9a-f]{32}", user_id):
+        raise HTTPException(status_code=404, detail={"code": "USER_NOT_FOUND"})
+    try:
+        user = _auth_store().set_user_enabled(user_id, payload.enabled)
+    except AuthenticationError as error:
+        raise HTTPException(
+            status_code=404 if "不存在" in str(error) else 409,
+            detail={"code": "USER_UPDATE_REJECTED", "message": str(error)},
+        ) from error
+    return {"user": user}
+
+
+@app.post("/api/v1/admin/users/{user_id}/password")
+def reset_local_user_password(
+    user_id: str, payload: UserPasswordResetRequest, request: Request,
+    actor: Principal = Depends(_authenticated_principal),
+) -> dict:
+    _require_system_admin(actor)
+    _, csrf_cookie_name = _auth_cookie_names(request)
+    _check_auth_csrf(request, csrf_cookie_name)
+    if not re.fullmatch(r"user_[0-9a-f]{32}", user_id):
+        raise HTTPException(status_code=404, detail={"code": "USER_NOT_FOUND"})
+    try:
+        user = _auth_store().reset_user_password(user_id, payload.password)
+    except AuthenticationError as error:
+        raise HTTPException(status_code=404, detail={"code": "USER_NOT_FOUND"}) from error
+    except ValueError as error:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "INVALID_PASSWORD", "message": str(error)},
+        ) from error
+    return {"user": user}
 
 
 @app.put("/api/v1/admin/knowledge-bases/{knowledge_base_id}/principals/{user_id}/roles")
