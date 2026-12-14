@@ -9,6 +9,9 @@ from engineer_wiki_web.main import app
 from engineer_wiki_web.models import KnowledgeBase, KnowledgeBaseConfig
 from engineer_wiki_web.reader import ReaderError, load_snapshot_data, read_page
 from engineer_wiki_web.validation import validate_knowledge_base
+from engineer_wiki_web.authorization import AuthorizationStore, Principal
+from engineer_wiki_web.local_auth import LocalAuthStore
+from engineer_wiki_web.run_store import RunStore
 
 
 def _kb():
@@ -31,8 +34,21 @@ def _client(tmp_path, monkeypatch):
         "workspace_root": ".",
         "knowledge_bases": [_kb().model_dump()],
     }))
-    client = TestClient(app, base_url='https://testserver')
-    assert client.get('/api/v1/session').status_code == 200
+    store = RunStore.for_workspace(tmp_path)
+    user = LocalAuthStore(store).create_initial_admin(
+        "wiki.admin", "correct horse battery staple",
+    )
+    client = TestClient(app, base_url="https://testserver")
+    login = client.post(
+        "/api/v1/auth/login",
+        headers={"Origin": "https://testserver"},
+        json={"username": "wiki.admin", "password": "correct horse battery staple"},
+    )
+    assert login.status_code == 200
+    AuthorizationStore(store).grant_role(
+        Principal.from_user(user), user["user_id"], "demo", "admin",
+        "Directory reader integration tests",
+    )
     return client
 
 
