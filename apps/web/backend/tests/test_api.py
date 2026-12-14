@@ -639,7 +639,7 @@ def _prepare_evidence_test_client(tmp_path, monkeypatch):
     }), encoding="utf-8")
     client = _authenticated_client(tmp_path, monkeypatch, raw_source_ids=("source-code",))
     user = client.get("/api/v1/auth/session").json()["user"]
-    principal_id = "principal_" + user["user_id"].removeprefix("user_")
+    principal_id = user["user_id"]
     real_store = RunStore.for_workspace(tmp_path)
     monkeypatch.setattr(main_module, "_auth_store", lambda: LocalAuthStore(real_store))
     monkeypatch.setattr(main_module, "_authorization_store", lambda: AuthorizationStore(real_store))
