@@ -1083,8 +1083,8 @@ def get_deepquery_evidence_preview(run_id: str, evidence_id: str, request: Reque
         run = store.get_run(run_id, owner_id=owner_id)
     except (RunStoreError, OSError, sqlite3.Error) as error:
         raise _run_store_http_error(error) from error
-    _require_kb_permission(request, run["knowledge_base_id"], "kb.read")
-    _require_deepquery_result_access(principal, run["knowledge_base_id"], run)
+    _require_kb_permission(request, run.get("knowledge_base_id", ""), "kb.read")
+    _require_deepquery_result_access(principal, run.get("knowledge_base_id", ""), run)
     if run["operation"] != "deepquery":
         raise HTTPException(status_code=404, detail={"code": "EVIDENCE_NOT_FOUND"})
     if run["execution_status"] != "completed" or not isinstance(run.get("query_result"), dict):
