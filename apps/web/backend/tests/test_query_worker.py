@@ -67,14 +67,14 @@ def _worker(tmp_path, store, host, worker_id):
 def _enqueue(store, kb, key="query", snapshot_id=None):
     snapshot_id = snapshot_id or load_snapshot_data(kb, store.database_path.parents[2])["snapshot_id"]
     chat = store.create_chat(
-        kb.knowledge_base_id, snapshot_id, owner_id=store.test_principal.principal_id,
+        kb.knowledge_base_id, snapshot_id, owner_id=store.test_user["user_id"],
     )
     request = RunCreateRequest.model_validate({
         "contract_version": "1", "idempotency_key": key, "knowledge_base_id": kb.knowledge_base_id,
         "operation": "query", "input": {"question": "介绍模块", "snapshot_id": snapshot_id, "chat_id": chat["chat_id"]},
     })
     return store.create_run(
-        request, kb.model_dump(mode="json"), owner_id=store.test_principal.principal_id,
+        request, kb.model_dump(mode="json"), owner_id=store.test_user["user_id"],
     )[0]
 
 
