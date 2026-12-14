@@ -105,6 +105,21 @@ class AuthorizationStore:
              _timestamp()),
         )
 
+    def resolve_principal_id(self, principal_id: str) -> Principal | None:
+        """Resolve a persisted run owner to an enabled account using server-side user data."""
+        if (not principal_id.startswith("principal_")
+                or len(principal_id) != len("principal_") + 32
+                or any(ch not in "0123456789abcdef" for ch in principal_id.removeprefix("principal_"))):
+            return None
+        user_id = "user_" + principal_id.removeprefix("principal_")
+        with self.run_store._connection() as connection:
+            row = connection.execute(
+                """SELECT user_id,display_name,is_admin FROM users
+                   WHERE user_id=? AND enabled=1""",
+                (user_id,),
+            ).fetchone()
+        return Principal.from_user(dict(row)) if row is not None else None
+
     def roles_for(self, principal: Principal, knowledge_base_id: str) -> list[str]:
         with self.run_store._connection() as connection:
             rows = connection.execute(
