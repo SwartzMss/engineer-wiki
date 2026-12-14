@@ -1,6 +1,6 @@
 # Local Account Authentication
 
-> Status: v1 design decision; local account storage, Argon2id login, opaque sessions, first-admin bootstrap, server-derived Principal, KB Role / Raw Grant persistence and grant-management APIs are implemented. Protected Reader / Search / Graph / Run / Worker / Review call sites remain follow-up work.
+> Status: v1 design decision; local account storage, Argon2id login, opaque sessions, first-admin bootstrap, server-derived Principal, KB Role / Raw Grant persistence and grant-management APIs are implemented. Reader / Search / Graph / Chat / Run / DeepQuery Worker and Evidence read paths now enforce KB and Raw grants. Candidate / Diff / Review / Approval / Publish / Rollback enforcement remains follow-up work.
 
 ## 1. Decision
 
@@ -68,7 +68,7 @@ Email address, phone number, public invitation, self-service recovery, and exter
 - Login errors are generic; failed attempts are throttled per normalized username and client address.
 - Sessions have a 12-hour idle timeout and a 30-day absolute timeout. Only the SHA-256 digest of the session token is persisted.
 
-These endpoints establish authentication only. The authorization runtime adds Principal resolution and explicit grant-management APIs, but existing browser-owner APIs are not yet transparently converted to authenticated Principals; do not treat this slice as completion of the Raw ACL or multi-user authorization requirement.
+The Reader and Run APIs now require a local account Session. New Chat / Run ownership uses the server-derived Principal ID; the legacy browser identity cookie is not an authorization credential and does not automatically migrate old ownership. DeepQuery Worker resolves the persisted owner to an enabled account and checks its pinned Raw grants at every source-read checkpoint.
 
 ## 5. Principal and authorization boundary
 
@@ -151,3 +151,10 @@ These endpoints are subject to explicit route-level permissions. The first admin
 ## 10. Out of scope
 
 External SSO/OIDC/LDAP, MFA/TOTP, public registration, email-based recovery, multi-instance shared identity, and fine-grained page ACL are deferred. The provider interface must leave room for these without requiring them in the self-hosted v1.
+
+
+### User administration and runtime enforcement
+
+The system administrator can list, create, enable / disable and reset local users through `/api/v1/admin/users`. Disabling a user or resetting a password revokes all active sessions; the last enabled system administrator cannot be disabled.
+
+The Reader and DeepQuery runtime now enforce `kb.read` and explicit `raw.read` grants. DeepQuery Run snapshots the exact Raw Source IDs granted at submission; the Worker fails closed if the owner is disabled, the authorization snapshot is invalid, or any pinned grant is revoked. Historical Run / Chat / Evidence reads recheck current grants. Candidate, Diff, Review, Approval, Publish and Rollback enforcement remains outstanding.
