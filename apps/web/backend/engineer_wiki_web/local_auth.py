@@ -43,7 +43,7 @@ class LoginRequest(BaseModel):
 
 
 class CreateUserRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
 
     username: str = Field(min_length=3, max_length=64)
     password: str = Field(min_length=_MIN_PASSWORD_LENGTH, max_length=_MAX_PASSWORD_LENGTH)
@@ -79,7 +79,7 @@ class UserEnabledRequest(BaseModel):
 
 
 class PasswordResetRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
 
     password: str = Field(min_length=_MIN_PASSWORD_LENGTH, max_length=_MAX_PASSWORD_LENGTH)
     reason: str = Field(min_length=1, max_length=1000)
