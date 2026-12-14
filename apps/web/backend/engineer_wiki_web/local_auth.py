@@ -41,6 +41,30 @@ class LoginRequest(BaseModel):
         return normalized
 
 
+class UserCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    username: str = Field(min_length=3, max_length=64)
+    password: str = Field(min_length=_MIN_PASSWORD_LENGTH, max_length=_MAX_PASSWORD_LENGTH)
+    display_name: str | None = Field(default=None, min_length=1, max_length=100)
+
+    @field_validator("username")
+    @classmethod
+    def validate_username(cls, value: str) -> str:
+        if not _USERNAME_RE.fullmatch(value):
+            raise ValueError("用户名必须为 3–64 位字母、数字、点、下划线或连字符")
+        return value
+
+
+class UserPasswordResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: str = Field(min_length=_MIN_PASSWORD_LENGTH, max_length=_MAX_PASSWORD_LENGTH)
+
+
+class UserEnabledRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+
+
 @dataclass(frozen=True)
 class AuthenticatedSession:
     session_token: str
