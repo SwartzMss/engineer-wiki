@@ -41,6 +41,20 @@ app = FastAPI(
     description="只读工程知识浏览与问答 API",
 )
 
+def _authenticated_principal(request: Request) -> Principal:
+    cookie_name, _ = _auth_cookie_names(request)
+    try:
+        principal = _auth_store().resolve_principal(request.cookies.get(cookie_name))
+    except (RunStoreError, OSError, sqlite3.Error) as error:
+        raise _run_store_http_error(error) from error
+    if principal is None:
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "AUTHENTICATION_REQUIRED", "message": "请先登录"},
+        )
+    return principal
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -456,17 +470,6 @@ def _auth_store() -> LocalAuthStore:
 def _auth_user(request: Request) -> dict | None:
     cookie_name, _ = _auth_cookie_names(request)
     return _auth_store().get_session(request.cookies.get(cookie_name))
-
-
-def _authenticated_principal(request: Request) -> Principal:
-    cookie_name, _ = _auth_cookie_names(request)
-    try:
-        principal = _auth_store().resolve_principal(request.cookies.get(cookie_name))
-    except (RunStoreError, OSError, sqlite3.Error) as error:
-        raise _run_store_http_error(error) from error
-    if principal is None:
-        raise HTTPException(status_code=401, detail={"code": "AUTHENTICATION_REQUIRED", "message": "请先登录"})
-    return principal
 
 
 def _authorization_store() -> AuthorizationStore:
