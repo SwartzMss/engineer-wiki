@@ -6,6 +6,9 @@ from fastapi.testclient import TestClient
 
 from engineer_wiki_web.main import app
 import engineer_wiki_web.reader as reader_module
+from engineer_wiki_web.authorization import AuthorizationStore, Principal
+from engineer_wiki_web.local_auth import LocalAuthStore
+from engineer_wiki_web.run_store import RunStore
 
 
 PNG = base64.b64decode(
@@ -36,7 +39,26 @@ def _client(tmp_path, monkeypatch):
             "path": "knowledge/demo",
         }],
     }))
-    return TestClient(app)
+    store = RunStore.for_workspace(tmp_path)
+    user = LocalAuthStore(store).create_initial_admin(
+        "wiki.admin", "correct horse battery staple",
+    )
+    client = TestClient(app, base_url="https://testserver")
+    login = client.post(
+        "/api/v1/auth/login",
+        headers={"Origin": "https://testserver"},
+        json={"username": "wiki.admin", "password": "correct horse battery staple"},
+    )
+    assert login.status_code == 200
+    client.headers.update({
+        "Origin": "https://testserver",
+        "X-CSRF-Token": client.cookies.get("__Host-ewauth-csrf"),
+    })
+    AuthorizationStore(store).grant_role(
+        Principal.from_user(user), user["user_id"], "demo", "reader",
+        "Asset reader integration tests",
+    )
+    return client
 
 
 def _page(client):
