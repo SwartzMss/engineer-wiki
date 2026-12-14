@@ -10,6 +10,13 @@ def _use_test_workspace(tmp_path, monkeypatch):
     monkeypatch.setattr(settings_module, "PROJECT_ROOT", tmp_path)
 
 
+def _csrf_headers(client):
+    return {
+        "Origin": "https://testserver",
+        "X-CSRF-Token": client.cookies.get("__Host-ewauth-csrf"),
+    }
+
+
 def _authenticated_client(tmp_path, monkeypatch, *, raw_source_ids=()):
     from engineer_wiki_web.authorization import AuthorizationStore, Principal
     from engineer_wiki_web.local_auth import LocalAuthStore
@@ -26,6 +33,7 @@ def _authenticated_client(tmp_path, monkeypatch, *, raw_source_ids=()):
         json={"username": "wiki.admin", "password": "correct horse battery staple"},
     )
     assert login.status_code == 200
+    client.headers.update(_csrf_headers(client))
     principal = Principal.from_user(user)
     acl = AuthorizationStore(store)
     acl.grant_role(
