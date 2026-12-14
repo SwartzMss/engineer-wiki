@@ -747,7 +747,7 @@ The enforcement slice now applies the Principal and grant model to the Reader an
 
 - Knowledge Base catalog, detail, snapshot, Search, Graph, Page, Asset, chat availability and chat/session APIs require a valid local account Session and `kb.read`.
 - Knowledge Base responses expose only Raw Source definitions for which the current Principal has `raw.read`; a Reader role does not reveal Raw Source paths or readiness.
-- New Chat and Run ownership is bound to the server-derived Principal ID. The legacy anonymous browser identity cookie does not authorize protected APIs or attach old runs to a local account.
+- New Chat and Run ownership is bound to the server-derived Principal ID. Query Worker resolves that owner to an enabled account and rechecks `kb.read` at snapshot, view, ACP and completion checkpoints. The legacy anonymous browser identity cookie does not authorize protected APIs or attach old runs to a local account.
 - DeepQuery submission requires at least one explicit Raw grant. The server stores a submission-time authorization snapshot containing the Principal ID and exact Raw Source IDs.
 - DeepQuery Worker resolves the persisted owner to an enabled account, verifies the snapshot, limits its catalog to the pinned Raw Source IDs, and rechecks those grants at Raw catalog, search, materialization, ACP and completion checkpoints. Revocation aborts the run.
 - Parent DeepQuery context is owner-scoped and its prior Raw Sources must remain authorized.
