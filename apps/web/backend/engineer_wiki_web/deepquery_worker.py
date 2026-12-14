@@ -45,6 +45,7 @@ from .deepquery_view import (
     write_deepquery_manifest,
 )
 from .models import KnowledgeBase
+from .authorization import AuthorizationStore
 from .paths import is_mount_point
 from .query_worker import QueryControl, QueryFailure, build_acp_command, prepare_view
 from .reader import ReaderError, load_snapshot_data
@@ -576,18 +577,35 @@ class DeepQueryWorker:
         if self.settings.workspace_root.resolve() != self.root:
             raise ValueError("Worker 与配置的授权工作区不一致")
 
-    def verify_authorization(self, kb: KnowledgeBase):
+    def verify_authorization(
+        self, configured_kb: KnowledgeBase, principal, required_source_ids: set[str] | None = None,
+    ) -> KnowledgeBase:
         config = load_config(self.settings).config
         if config is None:
             raise QueryFailure("知识库配置不可用，请检查 YAML 后重试")
         current = next((item for item in config.knowledge_bases
-                        if item.knowledge_base_id == kb.knowledge_base_id), None)
-        if current is None or current.path != kb.path or current.raw_sources != kb.raw_sources:
-            raise QueryFailure("知识库或 Raw Source 授权配置已变化，请重新提交 DeepQuery")
-        readiness = deepquery_status(current, self.root)
+                        if item.knowledge_base_id == configured_kb.knowledge_base_id), None)
+        if (current is None or current.path != configured_kb.path
+                or current.raw_sources != configured_kb.raw_sources):
+            raise QueryFailure("知识库或 Raw Source 配置已变化，请重新提交 DeepQuery")
+        acl = AuthorizationStore(self.store)
+        granted = {
+            source.id for source in current.raw_sources
+            if acl.has_raw_read(principal, current.knowledge_base_id, source.id)
+        }
+        if required_source_ids is not None and not required_source_ids.issubset(granted):
+            raise QueryFailure("DeepQuery 执行期间 Raw Source 授权已撤销，调查已中止")
+        allowed_ids = required_source_ids if required_source_ids is not None else granted
+        allowed_sources = [
+            source for source in current.raw_sources if source.id in allowed_ids
+        ]
+        if not allowed_sources:
+            raise QueryFailure("当前账号没有此知识库任何 Raw Source 的读取授权")
+        authorized_kb = current.model_copy(update={"raw_sources": allowed_sources})
+        readiness = deepquery_status(authorized_kb, self.root)
         if not readiness["ready"]:
             raise QueryFailure(readiness["message"])
-        return current
+        return authorized_kb
 
     def close(self):
         self.store.withdraw_deepquery_worker(self.worker_id)
@@ -606,10 +624,30 @@ class DeepQueryWorker:
         try:
             control.checkpoint(force=True)
             request, config = self.store.turn_inputs(run_id, self.worker_id)
-            kb = KnowledgeBase.model_validate(config)
-            kb = self.verify_authorization(kb)
-            control.progress("snapshotting", "正在固定本轮 Wiki 与授权 Raw Source 版本。")
-            wiki = load_snapshot_data(kb, self.root, checkpoint=control.checkpoint, use_cache=False)
+            owner_id = self.store.get_run_owner_id(run_id)
+            authorization = AuthorizationStore(self.store)
+            principal = authorization.resolve_principal_id(owner_id)
+            if principal is None:
+                raise QueryFailure("DeepQuery 需要有效的本地账号身份；历史匿名会话不能读取 Raw Source")
+            configured_kb = KnowledgeBase.model_validate(config)
+            kb = self.verify_authorization(configured_kb, principal)
+            authorized_source_ids = {source.id for source in kb.raw_sources}
+
+            def authorization_checkpoint() -> None:
+                control.checkpoint()
+                active_principal = authorization.resolve_principal_id(owner_id)
+                if active_principal is None:
+                    raise QueryFailure("DeepQuery 所属账号已停用，调查已中止")
+                for source_id in authorized_source_ids:
+                    if not authorization.has_raw_read(
+                        active_principal, configured_kb.knowledge_base_id, source_id,
+                    ):
+                        raise QueryFailure(
+                            f"DeepQuery 执行期间 Raw Source 授权已撤销：{source_id}"
+                        )
+
+            control.progress("snapshotting", "正在固定本轮 Wiki 与当前账号获准访问的 Raw Source 版本。")
+            wiki = load_snapshot_data(kb, self.root, checkpoint=authorization_checkpoint, use_cache=False)
             if request["input"]["snapshot_id"] != wiki["snapshot_id"]:
                 raise QueryFailure("Wiki 快照已变化，请刷新后重新提交 DeepQuery")
             if not wiki["page_details"]:
@@ -617,7 +655,7 @@ class DeepQueryWorker:
             run_root = _run_root(self.store, run_id)
             raw_catalog_root = run_root / "raw-catalog"
             raw_catalog = build_raw_catalog(
-                kb, self.root, raw_catalog_root, checkpoint=control.checkpoint,
+                kb, self.root, raw_catalog_root, checkpoint=authorization_checkpoint,
             )
             raw_manifest = raw_catalog.manifest
             control.progress(
@@ -630,14 +668,14 @@ class DeepQueryWorker:
             phase = "构建只读调查视图"
             wiki_view = run_root / "wiki"
             wiki_view.mkdir(mode=0o700)
-            prepare_view(wiki_view, wiki, control.checkpoint)
+            prepare_view(wiki_view, wiki, authorization_checkpoint)
             raw_view = run_root / "raw"
             prepare_deepquery_view(raw_catalog, raw_view)
             cleanup_raw_snapshot(raw_catalog_root)
             # ACP sees only the composed view; original source paths remain in the Worker.
             set_tree_readonly(run_root)
-            self.verify_authorization(kb)
-            control.checkpoint(force=True)
+            self.verify_authorization(configured_kb, principal, authorized_source_ids)
+            authorization_checkpoint()
             self.store.mark_running(run_id, self.worker_id)
             phase = "TRAE ACP DeepQuery"
             control.progress("investigating", "TRAE ACP 正在读取 Wiki 与已授权 Raw 快照。")
@@ -645,7 +683,7 @@ class DeepQueryWorker:
             parent_run_id = request["input"].get("parent_run_id")
             if parent_run_id:
                 parent_context = self.store.get_deepquery_parent_context(
-                    parent_run_id, kb.knowledge_base_id, wiki["snapshot_id"],
+                    parent_run_id, kb.knowledge_base_id, wiki["snapshot_id"], owner_id=owner_id,
                 )
             prompt = make_deepquery_prompt(
                 request["input"]["question"], wiki["snapshot_id"], raw_manifest,
@@ -659,7 +697,7 @@ class DeepQueryWorker:
             answer = None
             for turn_index in range(MAX_AGENT_TURNS):
                 raw, session_id = self.host.execute(
-                    run_root, prompt, control.checkpoint, expected_session=session_id,
+                    run_root, prompt, authorization_checkpoint, expected_session=session_id,
                 )
                 if raw.get("status") == "search":
                     if search_rounds >= MAX_SEARCH_ROUNDS:
@@ -668,7 +706,7 @@ class DeepQueryWorker:
                     search_results = [
                         search_raw_source(
                             raw_catalog, item.source_id, item.query, item.path_prefix,
-                            item.max_results, checkpoint=control.checkpoint,
+                            item.max_results, checkpoint=authorization_checkpoint,
                         )
                         for item in search_batch.searches
                     ]
@@ -715,10 +753,10 @@ class DeepQueryWorker:
                 newly_loaded = []
                 try:
                     for source_id, relative_path in requested:
-                        control.checkpoint()
+                        authorization_checkpoint()
                         loaded = materialize_raw_file(
                             raw_catalog, source_id, relative_path, raw_view,
-                            checkpoint=control.checkpoint,
+                            checkpoint=authorization_checkpoint,
                         )
                         source_manifest = next(
                             item for item in raw_manifest["sources"] if item["id"] == source_id
@@ -747,13 +785,14 @@ class DeepQueryWorker:
             if answer is None:
                 raise QueryFailure("DeepQuery 未返回最终调查结果")
             phase = "校验 Raw Source Evidence Contract"
+            authorization_checkpoint()
             verified_citations = verify_deepquery_citations(
                 answer, raw_manifest, raw_view,
             )
             if answer.outcome == "PASS" and not verified_citations:
                 raise ValueError("PASS 必须包含至少一条已验证的 Raw Source 证据")
-            self.verify_authorization(kb)
-            control.checkpoint(force=True)
+            self.verify_authorization(configured_kb, principal, authorized_source_ids)
+            authorization_checkpoint()
             control.progress("validating", "正在保存调查结果及原始证据定位。")
             result = answer.model_dump()
             result["citations"] = verified_citations
@@ -777,7 +816,7 @@ class DeepQueryWorker:
             ]
             cleanup_raw_snapshot(run_root)
             run_root = None
-            control.checkpoint(force=True)
+            authorization_checkpoint()
             return self.store.complete_deepquery(run_id, self.worker_id, result)
         except (HostStopUnconfirmed, KeyboardInterrupt):
             stopped = False
