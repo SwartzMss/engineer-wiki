@@ -695,15 +695,12 @@ class DeepQueryWorker:
                 parent_context = self.store.get_deepquery_parent_context(
                     parent_run_id, kb.knowledge_base_id, wiki["snapshot_id"], owner_id=owner_id,
                 )
-                parent_sources = (
-                    parent_context.get("result", {}).get("raw_sources", [])
-                    if isinstance(parent_context.get("result"), dict) else []
-                )
-                if not isinstance(parent_sources, list):
+                parent_source_ids = parent_context.get("raw_source_ids")
+                if (not isinstance(parent_source_ids, list) or not parent_source_ids
+                        or not all(isinstance(item, str) for item in parent_source_ids)):
                     raise QueryFailure("上轮 DeepQuery 的 Raw 授权记录无效")
-                for item in parent_sources:
-                    source_id = item.get("source_id") if isinstance(item, dict) else None
-                    if not isinstance(source_id, str) or not authorization.has_raw_read(
+                for source_id in parent_source_ids:
+                    if not authorization.has_raw_read(
                         principal, kb.knowledge_base_id, source_id,
                     ):
                         raise QueryFailure("上轮 DeepQuery 使用的 Raw Source 授权已撤销")
