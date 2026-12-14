@@ -17,6 +17,47 @@ export class ApiError extends Error {
   }
 }
 
+export interface AuthSession {
+  authenticated: boolean;
+  setup_required: boolean;
+  user?: {
+    username: string;
+    display_name: string;
+    is_admin: boolean;
+  };
+  csrf_token?: string;
+}
+
+export async function fetchAuthSession(signal?: AbortSignal): Promise<AuthSession> {
+  const response = await fetch('/api/v1/auth/session', {
+    signal, credentials: 'same-origin', cache: 'no-store',
+  });
+  if (!response.ok) throw await readApiError(response);
+  return await response.json() as AuthSession;
+}
+
+export async function login(username: string, password: string): Promise<AuthSession> {
+  const response = await fetch('/api/v1/auth/login', {
+    method: 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+  if (!response.ok) throw await readApiError(response);
+  return await response.json() as AuthSession;
+}
+
+export async function logout(csrfToken: string): Promise<void> {
+  const response = await fetch('/api/v1/auth/logout', {
+    method: 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: { 'X-CSRF-Token': csrfToken },
+  });
+  if (!response.ok) throw await readApiError(response);
+}
+
 export interface SkillStatus {
   name: 'wiki-query' | 'wiki-deepquery';
   status: 'available' | 'missing' | 'invalid' | 'conflict';
