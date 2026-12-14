@@ -17,6 +17,7 @@ from .run_models import RunCreateRequest
 from .paths import is_mount_point
 
 _LEGACY_OWNER = "legacy"
+_PRINCIPAL_OWNER_EXPIRY = "9999-12-31T23:59:59.999Z"
 _BROWSER_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 _BROWSER_TTL = timedelta(days=180)
 
@@ -133,15 +134,15 @@ class RunStore:
             connection.close()
 
     def _initialize(self) -> None:
-        # Stop API and Workers before upgrading. Schema migrations are transactional through v9.
+        # Stop API and Workers before upgrading. Schema migrations are transactional through v10.
         with self._connection() as connection:
             connection.execute("PRAGMA foreign_keys=OFF")
             connection.execute("BEGIN IMMEDIATE")
             try:
                 version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-                if version not in {0, 3, 4, 5, 6, 7, 8, 9}:
+                if version not in {0, 3, 4, 5, 6, 7, 8, 9, 10}:
                     raise RunStoreError(f"Run Store schema {version} 不支持直接升级；请先备份并使用 v3 版本升级")
-                if version not in {4, 5, 6, 7, 8, 9}:
+                if version not in {4, 5, 6, 7, 8, 9, 10}:
                     table = "runs_v4" if version == 3 else "runs"
                     connection.execute(f"""CREATE TABLE {table} (
                         run_id TEXT PRIMARY KEY, knowledge_base_id TEXT NOT NULL,
@@ -221,6 +222,9 @@ class RunStore:
                 if version < 9:
                     self._upgrade_authorization(connection)
                     connection.execute("PRAGMA user_version=9")
+                if version < 10:
+                    self._upgrade_principal_owner_identities(connection)
+                    connection.execute("PRAGMA user_version=10")
                 required = {
                     "runs", "run_events", "query_workers", "deepquery_workers",
                     "chat_sessions", "chat_turns", "browser_identities",
@@ -331,6 +335,21 @@ class RunStore:
             updated_at TEXT NOT NULL,
             PRIMARY KEY(username_key,client_key)
         )""")
+
+    @staticmethod
+    def _upgrade_principal_owner_identities(connection: sqlite3.Connection) -> None:
+        """Create stable Run ownership keys for all existing local accounts."""
+        rows = connection.execute(
+            "SELECT user_id,created_at,updated_at FROM users"
+        ).fetchall()
+        for row in rows:
+            owner_id = "principal_" + row["user_id"].removeprefix("user_")
+            connection.execute(
+                """INSERT OR IGNORE INTO browser_identities
+                   (owner_id,token_hash,created_at,last_seen_at,expires_at,revoked_at)
+                   VALUES (?,NULL,?,?,?,NULL)""",
+                (owner_id, row["created_at"], row["updated_at"], _PRINCIPAL_OWNER_EXPIRY),
+            )
 
     @staticmethod
     def _upgrade_authorization(connection: sqlite3.Connection) -> None:
