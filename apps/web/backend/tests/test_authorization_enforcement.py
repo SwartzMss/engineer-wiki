@@ -197,6 +197,32 @@ def test_deepquery_requires_raw_grant_and_run_is_bound_to_account_owner(tmp_path
     assert [source.id for source in acl.authorized_raw_sources(alice_principal, kb)] == ["private-source"]
     assert acl.authorized_raw_sources(bob_principal, kb) == []
 
+    worker = object.__new__(DeepQueryWorker)
+    worker.settings = Settings.from_project()
+    worker.root = tmp_path
+    worker.store = store
+    authorized = worker.verify_authorization(kb, run_id)
+    assert [source.id for source in authorized.raw_sources] == ["private-source"]
+
+    bob_run_request = DeepQueryRunCreateRequest.model_validate({
+        "contract_version": "1", "idempotency_key": "deepquery-bob-worker",
+        "knowledge_base_id": "demo", "operation": "deepquery",
+        "input": {"question": "Inspect private source", "snapshot_id": "a" * 64},
+    })
+    bob_owner = store.ensure_account_owner(bob["user_id"])
+    bob_run, _ = store.create_deepquery_run(
+        bob_run_request, config_snapshot=kb.model_dump(mode="json"), owner_id=bob_owner,
+    )
+    with pytest.raises(QueryFailure):
+        worker.verify_authorization(kb, bob_run["run_id"])
+
+    acl.revoke_raw_read(
+        Principal.from_user(admin), alice["user_id"], "demo", "private-source",
+        "Grant revoked for test",
+    )
+    with pytest.raises(QueryFailure):
+        worker.require_raw_source_access(kb, run_id, "private-source")
+
 
 def test_system_admin_user_management_api_creates_and_disables_users(tmp_path, monkeypatch):
     _workspace(tmp_path, monkeypatch)
