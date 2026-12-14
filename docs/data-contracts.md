@@ -739,3 +739,20 @@ Runtime endpoints in this slice:
 - `GET /api/v1/admin/audit-events` (system administrator only)
 
 This slice establishes identity and grant storage/management. It does **not** claim that Reader, Search, Graph, Run, DeepQuery Worker materialization, Candidate, Diff, Review, Approval, Publish or Rollback are already guarded by these permissions. Those call sites must be wired and tested before Issue #6 can close.
+
+
+## 11. Authorization enforcement runtime v1
+
+The enforcement slice now applies the Principal and grant model to the Reader and DeepQuery read path:
+
+- Knowledge Base catalog, detail, snapshot, Search, Graph, Page, Asset, chat availability and chat/session APIs require a valid local account Session and `kb.read`.
+- Knowledge Base responses expose only Raw Source definitions for which the current Principal has `raw.read`; a Reader role does not reveal Raw Source paths or readiness.
+- New Chat and Run ownership is bound to the server-derived Principal ID. The legacy anonymous browser identity cookie does not authorize protected APIs or attach old runs to a local account.
+- DeepQuery submission requires at least one explicit Raw grant. The server stores a submission-time authorization snapshot containing the Principal ID and exact Raw Source IDs.
+- DeepQuery Worker resolves the persisted owner to an enabled account, verifies the snapshot, limits its catalog to the pinned Raw Source IDs, and rechecks those grants at Raw catalog, search, materialization, ACP and completion checkpoints. Revocation aborts the run.
+- Parent DeepQuery context is owner-scoped and its prior Raw Sources must remain authorized.
+- Run, Chat, DeepQuery Session, event and Evidence reads recheck the current Raw grants. Missing or legacy Raw provenance fails closed.
+- Chat / Run mutations and user / authorization administration require double-submit CSRF validation. Authenticated Knowledge Base, Run, Chat, Evidence and admin responses are `no-store`.
+- Local user administration supports create, list, disable / enable and password reset. Disabling an account and resetting its password revoke active sessions.
+
+The following Issue #6 surfaces remain follow-up work: Candidate and Diff access, Review / Approval identity binding, Publish / Rollback authorization, and end-to-end approval-scope verification. Do not close Issue #6 based on this slice alone.
