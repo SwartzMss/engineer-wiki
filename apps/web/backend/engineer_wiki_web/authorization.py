@@ -107,11 +107,18 @@ class AuthorizationStore:
 
     def resolve_principal_id(self, principal_id: str) -> Principal | None:
         """Resolve a persisted run owner to an enabled account using server-side user data."""
-        if (not principal_id.startswith("principal_")
-                or len(principal_id) != len("principal_") + 32
-                or any(ch not in "0123456789abcdef" for ch in principal_id.removeprefix("principal_"))):
+        if principal_id.startswith("user_"):
+            suffix = principal_id.removeprefix("user_")
+            if len(suffix) != 32 or any(ch not in "0123456789abcdef" for ch in suffix):
+                return None
+            user_id = principal_id
+        elif principal_id.startswith("principal_"):
+            suffix = principal_id.removeprefix("principal_")
+            if len(suffix) != 32 or any(ch not in "0123456789abcdef" for ch in suffix):
+                return None
+            user_id = "user_" + suffix
+        else:
             return None
-        user_id = "user_" + principal_id.removeprefix("principal_")
         with self.run_store._connection() as connection:
             row = connection.execute(
                 """SELECT user_id,display_name,is_admin FROM users
