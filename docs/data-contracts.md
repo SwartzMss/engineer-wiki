@@ -739,3 +739,14 @@ Runtime endpoints in this slice:
 - `GET /api/v1/admin/audit-events` (system administrator only)
 
 This slice establishes identity and grant storage/management. It does **not** claim that Reader, Search, Graph, Run, DeepQuery Worker materialization, Candidate, Diff, Review, Approval, Publish or Rollback are already guarded by these permissions. Those call sites must be wired and tested before Issue #6 can close.
+
+
+### Authorization enforcement follow-up (PR #22)
+
+- Once the first local account exists, all Knowledge Base and Run APIs require a valid account session. Unbootstrapped deployments retain the previous read-only mode only for migration compatibility and must remain on loopback / a trusted network until bootstrap.
+- System administrators can read Knowledge Bases for administration, but do not receive Raw Source read grants implicitly. KB readers see the same Wiki; Raw Source paths are redacted unless the Principal has the matching `raw.read` grant.
+- Chat and Run owner keys use the immutable local `user_id`, preventing another account on the same browser from opening the first account's chats or Runs.
+- Query Worker rechecks `kb.read`; DeepQuery Worker resolves the Run owner from SQLite, builds its catalog from only currently granted Raw Sources, and rechecks access before every search, file materialization and final citation.
+- Run, DeepQuery Session and Evidence preview reads recheck current Raw grants; revocation blocks stored Raw-derived answers and excerpts.
+- Local user list/create/enable/disable/password-reset APIs are system-admin-only, CSRF-protected for mutations, and audited. Password reset and account disable revoke active sessions.
+- Remaining: Snapshot Visibility Manifest enforcement for Raw-derived Wiki pages and authorization on Candidate / Diff / Review / Approval / Publish / Rollback, plus ACP-level two-account isolation acceptance.
