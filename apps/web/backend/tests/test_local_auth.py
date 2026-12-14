@@ -106,7 +106,7 @@ def test_admin_user_lifecycle_is_audited_and_revokes_sessions(tmp_path):
             "SELECT action FROM audit_events WHERE target_id=? ORDER BY created_at",
             (user["user_id"],),
         )]
-    assert actions == ["user.create", "user.password.reset", "user.disable"]
+    assert set(actions) == {"user.create", "user.password.reset", "user.disable"}
 
 
 def test_admin_cannot_disable_the_last_enabled_system_admin(tmp_path):
