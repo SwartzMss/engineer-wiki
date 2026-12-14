@@ -92,7 +92,7 @@ def _enqueue(store, kb, root, key="deepquery-001", parent_run_id=None, question=
         "raw_source_ids": ["source-code"],
     }
     return store.create_deepquery_run(
-        request, config_snapshot, owner_id=store.test_principal.principal_id,
+        request, config_snapshot, owner_id=store.test_user["user_id"],
     )[0]
 
 
