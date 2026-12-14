@@ -3,6 +3,8 @@ import json
 import pytest
 
 from engineer_wiki_web.models import KnowledgeBase
+from engineer_wiki_web.authorization import AuthorizationStore, Principal
+from engineer_wiki_web.local_auth import LocalAuthStore
 from engineer_wiki_web.query_worker import (
     HostStopUnconfirmed,
     QueryFailure,
@@ -41,7 +43,16 @@ def _setup(tmp_path):
     config = tmp_path / "config.yaml"
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(json.dumps({"schema_version": 1, "workspace_root": ".", "knowledge_bases": [kb.model_dump()]}), encoding="utf-8")
-    return kb, RunStore.for_workspace(tmp_path)
+    store = RunStore.for_workspace(tmp_path)
+    user = LocalAuthStore(store).create_initial_admin("wiki.admin", "correct horse battery staple")
+    principal = Principal.from_user(user)
+    AuthorizationStore(store).grant_role(
+        principal, user["user_id"], kb.knowledge_base_id, "reader",
+        "Query Worker integration test",
+    )
+    store.test_principal = principal
+    store.test_user = user
+    return kb, store
 
 
 def _worker(tmp_path, store, host, worker_id):
@@ -55,12 +66,16 @@ def _worker(tmp_path, store, host, worker_id):
 
 def _enqueue(store, kb, key="query", snapshot_id=None):
     snapshot_id = snapshot_id or load_snapshot_data(kb, store.database_path.parents[2])["snapshot_id"]
-    chat = store.create_chat(kb.knowledge_base_id, snapshot_id)
+    chat = store.create_chat(
+        kb.knowledge_base_id, snapshot_id, owner_id=store.test_principal.principal_id,
+    )
     request = RunCreateRequest.model_validate({
         "contract_version": "1", "idempotency_key": key, "knowledge_base_id": kb.knowledge_base_id,
         "operation": "query", "input": {"question": "介绍模块", "snapshot_id": snapshot_id, "chat_id": chat["chat_id"]},
     })
-    return store.create_run(request, kb.model_dump(mode="json"))[0]
+    return store.create_run(
+        request, kb.model_dump(mode="json"), owner_id=store.test_principal.principal_id,
+    )[0]
 
 
 class Host:
