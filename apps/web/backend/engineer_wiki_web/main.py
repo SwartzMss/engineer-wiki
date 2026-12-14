@@ -80,24 +80,30 @@ def _load_catalog():
 
 
 @app.get("/api/v1/knowledge-bases")
-def list_knowledge_bases() -> dict:
+def list_knowledge_bases(request: Request) -> dict:
     settings, result, entries = _load_catalog()
+    principal = _request_principal(request)
+    authorization = _authorization_store()
+    visible = []
+    for entry in entries:
+        knowledge_base = entry["knowledge_base"]
+        kb_id = knowledge_base["knowledge_base_id"]
+        if principal is not None and not authorization.has_kb_permission(principal, kb_id, "kb.read"):
+            continue
+        visible.append({
+            **_public_knowledge_base_payload(knowledge_base, principal),
+            "validation": entry["validation"],
+        })
     return {
         "config_status": result.status,
         "config_file": settings.config_display_path,
         "errors": result.errors,
-        "knowledge_bases": [
-            {
-                **entry["knowledge_base"],
-                "validation": entry["validation"],
-            }
-            for entry in entries
-        ],
+        "knowledge_bases": visible,
     }
 
 
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}")
-def get_knowledge_base(knowledge_base_id: str) -> dict:
+def get_knowledge_base(knowledge_base_id: str, request: Request) -> dict:
     settings, result, entries = _load_catalog()
     if result.config is None:
         raise HTTPException(
@@ -105,19 +111,23 @@ def get_knowledge_base(knowledge_base_id: str) -> dict:
             detail={"config_status": result.status, "errors": result.errors},
         )
 
+    principal = _require_kb_permission(request, knowledge_base_id, "kb.read")
     for entry in entries:
         if entry["knowledge_base"]["knowledge_base_id"] == knowledge_base_id:
             return {
                 "config_file": settings.config_display_path,
-                **entry,
+                "knowledge_base": _public_knowledge_base_payload(entry["knowledge_base"], principal),
+                "validation": entry["validation"],
             }
     raise HTTPException(status_code=404, detail="Knowledge Base 不存在")
 
 
 @app.get("/api/v1/knowledge-bases/{knowledge_base_id}/deepquery-status")
-def get_deepquery_status(knowledge_base_id: str) -> dict:
-    """Report DeepQuery Skill and explicitly authorized Raw Source readiness."""
+def get_deepquery_status(knowledge_base_id: str, request: Request) -> dict:
+    """Report only the Raw Sources visible to the authenticated Principal."""
     settings, knowledge_base = _load_reader_knowledge_base(knowledge_base_id)
+    principal = _require_kb_permission(request, knowledge_base_id, "kb.read")
+    knowledge_base = _knowledge_base_with_raw_grants(knowledge_base, principal)
     return deepquery_status(knowledge_base, settings.workspace_root)
 
 
@@ -440,6 +450,98 @@ def _authenticated_principal(request: Request) -> Principal:
 
 def _authorization_store() -> AuthorizationStore:
     return AuthorizationStore(_load_run_store(Settings.from_project()))
+
+
+def _request_principal(request: Request) -> Principal | None:
+    authorization = _authorization_store()
+    # Keep the pre-account read-only mode for an unbootstrapped installation.
+    # Once any local account exists, all KB and Run APIs require a valid session.
+    if not authorization.has_accounts():
+        return None
+    return _authenticated_principal(request)
+
+
+def _require_kb_permission(
+    request: Request, knowledge_base_id: str, permission: str = "kb.read",
+) -> Principal | None:
+    principal = _request_principal(request)
+    if principal is not None:
+        try:
+            _authorization_store().require_kb_permission(principal, knowledge_base_id, permission)
+        except AuthorizationDenied as error:
+            raise _authorization_error(error) from error
+    return principal
+
+
+def _owner_id_for_request(request: Request, principal: Principal | None) -> str:
+    return principal.user_id if principal is not None else _browser_owner(request)
+
+
+def _knowledge_base_with_raw_grants(knowledge_base, principal: Principal | None):
+    if principal is None:
+        return knowledge_base
+    authorization = _authorization_store()
+    return knowledge_base.model_copy(update={
+        "raw_sources": authorization.authorized_raw_sources(principal, knowledge_base)
+    })
+
+
+def _public_knowledge_base_payload(payload: dict, principal: Principal | None) -> dict:
+    if principal is None:
+        return payload
+    authorization = _authorization_store()
+    kb_id = payload["knowledge_base_id"]
+    raw_sources = []
+    for source in payload.get("raw_sources", []):
+        if authorization.has_raw_read(principal, kb_id, source["id"]):
+            raw_sources.append(source)
+        else:
+            # Source identity is useful for access administration; filesystem
+            # locations and refs are not disclosed without raw.read.
+            raw_sources.append({
+                "id": source["id"], "adapter": source["adapter"],
+                "location": None, "ref": None,
+            })
+    return {**payload, "raw_sources": raw_sources}
+
+
+def _require_deepquery_result_access(
+    principal: Principal | None, knowledge_base_id: str, run: dict,
+) -> None:
+    if principal is None or run.get("operation") != "deepquery":
+        return
+    result = run.get("query_result")
+    if not isinstance(result, dict):
+        return
+    source_ids: set[str] = set()
+    for collection in (result.get("raw_sources", []), result.get("citations", [])):
+        if not isinstance(collection, list):
+            raise HTTPException(status_code=403, detail={"code": "RAW_ACCESS_DENIED"})
+        for item in collection:
+            if not isinstance(item, dict) or not isinstance(item.get("source_id"), str):
+                raise HTTPException(status_code=403, detail={"code": "RAW_ACCESS_DENIED"})
+            source_ids.add(item["source_id"])
+    authorization = _authorization_store()
+    for source_id in source_ids:
+        try:
+            authorization.require_raw_read(principal, knowledge_base_id, source_id)
+        except AuthorizationDenied as error:
+            raise HTTPException(
+                status_code=403, detail={"code": "RAW_ACCESS_DENIED", "permission": "raw.read"}
+            ) from error
+
+
+def _require_deepquery_session_access(
+    principal: Principal | None, knowledge_base_id: str, session: dict,
+) -> None:
+    if principal is None:
+        return
+    runs = session.get("runs", [])
+    if not isinstance(runs, list):
+        raise HTTPException(status_code=403, detail={"code": "RAW_ACCESS_DENIED"})
+    for run in runs:
+        if isinstance(run, dict):
+            _require_deepquery_result_access(principal, knowledge_base_id, run)
 
 
 def _authorization_error(error: AuthorizationDenied) -> HTTPException:
