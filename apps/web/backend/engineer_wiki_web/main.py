@@ -508,10 +508,12 @@ def _require_run_raw_access(principal: Principal, run: dict) -> None:
     if run.get("operation") != "deepquery":
         return
     result = run.get("query_result")
-    if not isinstance(result, dict):
+    if result is None:
         return
-    sources = result.get("raw_sources", [])
-    if not isinstance(sources, list):
+    if not isinstance(result, dict):
+        raise HTTPException(status_code=403, detail={"code": "PERMISSION_DENIED", "permission": "raw.read"})
+    sources = result.get("raw_sources")
+    if not isinstance(sources, list) or not sources:
         raise HTTPException(status_code=403, detail={"code": "PERMISSION_DENIED", "permission": "raw.read"})
     acl = _authorization_store()
     for source in sources:
@@ -913,7 +915,11 @@ def get_deepquery_session(
     try:
         store = _load_run_store(settings)
         store.interrupt_expired_leases()
-        return store.get_deepquery_session(knowledge_base_id, session_id, owner_id=owner_id)
+        session = store.get_deepquery_session(knowledge_base_id, session_id, owner_id=owner_id)
+        _require_kb_permission(principal, knowledge_base_id)
+        for run in session.get("runs", []):
+            _require_run_raw_access(principal, run)
+        return session
     except (RunStoreError, OSError, sqlite3.Error) as error:
         raise _run_store_http_error(error) from error
 
@@ -945,7 +951,11 @@ def get_chat(
     store = _load_run_store(Settings.from_project())
     try:
         store.interrupt_expired_leases()
-        return {**store.get_chat(chat_id, after_turn=after_turn, owner_id=owner_id), "runner_available": store.query_worker_available()}
+        chat = store.get_chat(chat_id, after_turn=after_turn, owner_id=owner_id)
+        _require_kb_permission(principal, chat["knowledge_base_id"])
+        for turn in chat.get("turns", []):
+            _require_run_raw_access(principal, turn)
+        return {**chat, "runner_available": store.query_worker_available()}
     except (RunStoreError, OSError, sqlite3.Error) as error:
         raise _run_store_http_error(error) from error
 
@@ -956,7 +966,9 @@ def create_run(
     principal: Principal = Depends(_authenticated_principal),
 ) -> dict:
     owner_id = principal.principal_id
-    settings, knowledge_base = _authorized_knowledge_base(request.knowledge_base_id, principal)
+    settings, knowledge_base = _load_reader_knowledge_base(request.knowledge_base_id)
+    _require_kb_permission(principal, request.knowledge_base_id)
+    authorized_knowledge_base = _authorized_knowledge_base(request.knowledge_base_id, principal)[1]
     store = _load_run_store(settings)
     try:
         store.interrupt_expired_leases()
@@ -975,7 +987,9 @@ def create_run(
             }
 
         if request.operation == "deepquery":
-            readiness = deepquery_status(knowledge_base, settings.workspace_root)
+            if not authorized_knowledge_base.raw_sources:
+                raise _authorization_error(AuthorizationDenied("raw.read"))
+            readiness = deepquery_status(authorized_knowledge_base, settings.workspace_root)
             if not readiness["ready"]:
                 raise RunStateConflict(readiness["message"], "DEEPQUERY_NOT_READY")
             wiki_snapshot = load_snapshot_data(
@@ -1022,6 +1036,8 @@ def get_run(
     try:
         store.interrupt_expired_leases()
         run = store.get_run(run_id, owner_id=owner_id)
+        _require_kb_permission(principal, run["knowledge_base_id"])
+        _require_run_raw_access(principal, run)
         return {
             **run,
             "runner_available": (
@@ -1051,6 +1067,8 @@ def get_deepquery_evidence_preview(
         run = store.get_run(run_id, owner_id=owner_id)
     except (RunStoreError, OSError, sqlite3.Error) as error:
         raise _run_store_http_error(error) from error
+    _require_kb_permission(principal, run["knowledge_base_id"])
+    _require_run_raw_access(principal, run)
     if run["operation"] != "deepquery":
         raise HTTPException(status_code=404, detail={"code": "EVIDENCE_NOT_FOUND"})
     if run["execution_status"] != "completed" or not isinstance(run.get("query_result"), dict):
@@ -1064,6 +1082,12 @@ def get_deepquery_evidence_preview(
     )
     if citation is None:
         raise HTTPException(status_code=404, detail={"code": "EVIDENCE_NOT_FOUND"})
+    try:
+        _authorization_store().require_raw_read(
+            principal, run["knowledge_base_id"], citation["source_id"],
+        )
+    except AuthorizationDenied as error:
+        raise _authorization_error(error) from error
     preview_lines = citation.get("preview_lines")
     preview_start = citation.get("preview_start")
     if (not isinstance(preview_lines, list) or not preview_lines
@@ -1128,7 +1152,10 @@ def cancel_run(
     store = _load_run_store(settings)
     try:
         store.interrupt_expired_leases()
+        current = store.get_run(run_id, owner_id=owner_id)
+        _require_kb_permission(principal, current["knowledge_base_id"])
         run = store.request_cancel(run_id, owner_id=owner_id)
+        _require_run_raw_access(principal, run)
         available = (
             store.query_worker_available() if run["operation"] == "query"
             else store.deepquery_worker_available() if run["operation"] == "deepquery"
