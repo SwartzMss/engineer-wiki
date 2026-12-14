@@ -915,6 +915,7 @@ def create_run(
         store.interrupt_expired_leases()
         existing = store.find_idempotent_run(request, owner_id=owner_id)
         if existing is not None:
+            _require_deepquery_result_access(principal, request.knowledge_base_id, existing)
             available = (
                 store.query_worker_available() if request.operation == "query"
                 else store.deepquery_worker_available()
@@ -928,7 +929,8 @@ def create_run(
             }
 
         if request.operation == "deepquery":
-            readiness = deepquery_status(knowledge_base, settings.workspace_root)
+            visible_knowledge_base = _knowledge_base_with_raw_grants(knowledge_base, principal)
+            readiness = deepquery_status(visible_knowledge_base, settings.workspace_root)
             if not readiness["ready"]:
                 raise RunStateConflict(readiness["message"], "DEEPQUERY_NOT_READY")
             wiki_snapshot = load_snapshot_data(
@@ -965,12 +967,16 @@ def create_run(
 
 
 @app.get("/api/v1/runs/{run_id}")
-def get_run(run_id: str, owner_id: str = Depends(_browser_owner)) -> dict:
+def get_run(run_id: str, request: Request) -> dict:
     settings = Settings.from_project()
+    principal = _request_principal(request)
+    owner_id = _owner_id_for_request(request, principal)
     store = _load_run_store(settings)
     try:
         store.interrupt_expired_leases()
         run = store.get_run(run_id, owner_id=owner_id)
+        _require_kb_permission(request, run["knowledge_base_id"], "kb.read")
+        _require_deepquery_result_access(principal, run["knowledge_base_id"], run)
         return {
             **run,
             "runner_available": (
@@ -986,16 +992,20 @@ def get_run(run_id: str, owner_id: str = Depends(_browser_owner)) -> dict:
 
 
 @app.get("/api/v1/runs/{run_id}/evidence/{evidence_id}")
-def get_deepquery_evidence_preview(run_id: str, evidence_id: str, owner_id: str = Depends(_browser_owner)) -> dict:
+def get_deepquery_evidence_preview(run_id: str, evidence_id: str, request: Request) -> dict:
     """Return only the bounded excerpt retained from this completed Run's verified snapshot."""
     if not re.fullmatch(r"[0-9a-f]{64}", evidence_id):
         raise HTTPException(status_code=404, detail={"code": "EVIDENCE_NOT_FOUND"})
     settings = Settings.from_project()
+    principal = _request_principal(request)
+    owner_id = _owner_id_for_request(request, principal)
     store = _load_run_store(settings)
     try:
         run = store.get_run(run_id, owner_id=owner_id)
     except (RunStoreError, OSError, sqlite3.Error) as error:
         raise _run_store_http_error(error) from error
+    _require_kb_permission(request, run["knowledge_base_id"], "kb.read")
+    _require_deepquery_result_access(principal, run["knowledge_base_id"], run)
     if run["operation"] != "deepquery":
         raise HTTPException(status_code=404, detail={"code": "EVIDENCE_NOT_FOUND"})
     if run["execution_status"] != "completed" or not isinstance(run.get("query_result"), dict):
@@ -1039,19 +1049,24 @@ def get_deepquery_evidence_preview(run_id: str, evidence_id: str, owner_id: str 
 @app.get("/api/v1/runs/{run_id}/events")
 def get_run_events(
     run_id: str,
+    request: Request,
     cursor: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
-    owner_id: str = Depends(_browser_owner),
 ) -> dict:
     settings = Settings.from_project()
+    principal = _request_principal(request)
+    owner_id = _owner_id_for_request(request, principal)
     store = _load_run_store(settings)
     try:
         store.interrupt_expired_leases()
+        run = store.get_run(run_id, owner_id=owner_id)
+        _require_kb_permission(request, run["knowledge_base_id"], "kb.read")
+        _require_deepquery_result_access(principal, run["knowledge_base_id"], run)
         return {
             **store.list_events(run_id, cursor=cursor, limit=limit, owner_id=owner_id),
             "runner_available": (
-                store.query_worker_available() if store.get_run(run_id, owner_id=owner_id)["operation"] == "query"
-                else store.deepquery_worker_available() if store.get_run(run_id, owner_id=owner_id)["operation"] == "deepquery"
+                store.query_worker_available() if run["operation"] == "query"
+                else store.deepquery_worker_available() if run["operation"] == "deepquery"
                 else False
             ),
         }
@@ -1060,11 +1075,15 @@ def get_run_events(
 
 
 @app.post("/api/v1/runs/{run_id}/cancel")
-def cancel_run(run_id: str, owner_id: str = Depends(_browser_owner)) -> dict:
+def cancel_run(run_id: str, request: Request) -> dict:
     settings = Settings.from_project()
+    principal = _request_principal(request)
+    owner_id = _owner_id_for_request(request, principal)
     store = _load_run_store(settings)
     try:
         store.interrupt_expired_leases()
+        current = store.get_run(run_id, owner_id=owner_id)
+        _require_kb_permission(request, current["knowledge_base_id"], "kb.read")
         run = store.request_cancel(run_id, owner_id=owner_id)
         available = (
             store.query_worker_available() if run["operation"] == "query"
