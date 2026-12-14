@@ -122,11 +122,11 @@ def test_two_accounts_share_wiki_but_only_one_can_discover_or_run_raw(
         row = connection.execute(
             "SELECT owner_id,config_snapshot_json FROM runs WHERE run_id=?", (run_id,)
         ).fetchone()
-    assert row[0] == "principal_" + admin_user["user_id"].removeprefix("user_")
+    assert row[0] == admin_user["user_id"]
     import json
     auth_snapshot = json.loads(row[1])["_authorization"]
     assert auth_snapshot == {
-        "principal_id": row[0],
+        "principal_id": "principal_" + admin_user["user_id"].removeprefix("user_"),
         "raw_source_ids": ["private-source"],
     }
     assert reader_user["user_id"] not in row[1]
