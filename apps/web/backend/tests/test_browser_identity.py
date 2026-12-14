@@ -8,7 +8,7 @@ from engineer_wiki_web.authorization import AuthorizationStore, Principal
 from engineer_wiki_web.local_auth import LocalAuthStore
 from engineer_wiki_web.main import app
 from engineer_wiki_web.run_models import DeepQueryRunCreateRequest
-from engineer_wiki_web.run_store import RunNotFound, RunStore
+from engineer_wiki_web.run_store import RunNotFound, RunStateConflict, RunStore
 from test_api import _prepare_run_api, _query_run_payload, _csrf_headers
 
 
@@ -141,8 +141,10 @@ def test_deepquery_owner_chain_and_legacy_invisibility(tmp_path, monkeypatch):
 
     with pytest.raises(RunNotFound):
         store.create_deepquery_run(req("cross-owner", run_id), {}, owner_id=owner_b)
-    child, _ = store.create_deepquery_run(req("same-owner", run_id), {}, owner_id=owner_a)
-    assert child["run_id"] != run_id
+    with pytest.raises(RunStateConflict, match="已完成"):
+        store.get_deepquery_parent_context(
+            run_id, "demo", snap, owner_id=owner_a,
+        )
     with pytest.raises(RunNotFound):
         store.get_deepquery_parent_context(
             run_id, "demo", snap, owner_id=owner_b,
