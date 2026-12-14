@@ -167,31 +167,66 @@ export async function fetchWikiGraph(
 }
 
 
-// Serialize first-use identity creation in a browser profile, including across
-// tabs when Web Locks is available. Never silently retry a POST on identity loss.
-let sessionReady: Promise<void> | undefined;
+export interface AuthenticatedUser {
+  user_id: string;
+  username: string;
+  display_name: string;
+  is_admin: boolean;
+  enabled: boolean;
+}
 
-async function openBrowserSession(): Promise<void> {
-  const open = async () => {
-    const response = await fetch('/api/v1/session', { cache: 'no-store', credentials: 'same-origin' });
-    if (!response.ok) throw await readApiError(response);
-  };
-  if (typeof navigator !== 'undefined' && navigator.locks) {
-    await navigator.locks.request('engineer-wiki-browser-identity', open);
-  } else {
-    await open();
-  }
+export interface AuthSession {
+  authenticated: boolean;
+  user?: AuthenticatedUser;
+}
+
+function readCsrfCookie(): string | null {
+  if (typeof document === 'undefined') return null;
+  const name = window.location.protocol === 'https:' ? '__Host-ewauth-csrf' : 'ewauth_csrf_dev';
+  const prefix = name + '=';
+  const value = document.cookie.split(';').map(item => item.trim()).find(item => item.startsWith(prefix));
+  return value ? decodeURIComponent(value.slice(prefix.length)) : null;
+}
+
+export async function fetchAuthSession(signal?: AbortSignal): Promise<AuthSession> {
+  const response = await fetch('/api/v1/auth/session', {
+    signal, credentials: 'same-origin', cache: 'no-store',
+  });
+  if (!response.ok) throw await readApiError(response);
+  return await response.json() as AuthSession;
+}
+
+export async function loginLocalAccount(username: string, password: string): Promise<AuthSession> {
+  const response = await fetch('/api/v1/auth/login', {
+    method: 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+  if (!response.ok) throw await readApiError(response);
+  return await response.json() as AuthSession;
+}
+
+export async function logoutLocalAccount(): Promise<void> {
+  const response = await sessionFetch('/api/v1/auth/logout', { method: 'POST' });
+  if (!response.ok) throw await readApiError(response);
 }
 
 async function sessionFetch(url: string, options?: RequestInit): Promise<Response> {
-  sessionReady ??= openBrowserSession().catch(error => {
-    sessionReady = undefined;
-    throw error;
-  });
-  await sessionReady;
   if (options?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-  const response = await fetch(url, { ...options, credentials: 'same-origin', cache: 'no-store' });
-  return response;
+  const headers = new Headers(options?.headers);
+  const method = (options?.method ?? 'GET').toUpperCase();
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+    const csrf = readCsrfCookie();
+    if (csrf) headers.set('X-CSRF-Token', csrf);
+  }
+  return await fetch(url, {
+    ...options,
+    headers,
+    credentials: 'same-origin',
+    cache: options?.cache ?? 'no-store',
+  });
 }
 
 export interface QueryCitation {
