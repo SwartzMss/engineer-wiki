@@ -61,8 +61,10 @@ def test_chat_turns_resume_same_session_and_cwd(tmp_path):
     assert not Path(host.calls[0][0]).exists()
     assert host.calls[0][1] is None
     principal = store.test_principal
+    user = store.test_user
     store = RunStore.for_workspace(tmp_path)
     store.test_principal = principal
+    store.test_user = user
     persisted = store.get_chat(cid)
     assert persisted["can_continue"] and len(persisted["turns"]) == 1
     assert persisted["turns"][0]["preview"] == ""
