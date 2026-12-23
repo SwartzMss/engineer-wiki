@@ -36,7 +36,7 @@ class QueryResult(BaseModel):
     outcome: Literal["PASS", "PARTIAL", "BLOCKED", "FAIL"]
     answer: str = Field(min_length=1, max_length=40000)
     citations: list[BoundQueryCitation] = Field(default_factory=list, max_length=100)
-    snapshot_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    snapshot_id: str = Field(pattern=r"^(?:sha256:)?[0-9a-f]{64}$")
 
 
 def _normalize_page_path(identifier: str) -> str | None:

@@ -210,6 +210,7 @@ def _load_reader_knowledge_base(
     principal: Principal | None = None,
     *,
     include_head: bool = False,
+    include_configured: bool = False,
 ):
     settings, configured = _load_configured_knowledge_base(knowledge_base_id)
     if principal is not None:
@@ -266,6 +267,8 @@ def _load_reader_knowledge_base(
     knowledge_base = configured.model_copy(update={"path": published_path})
     if include_head:
         return settings, knowledge_base, head
+    if include_configured:
+        return settings, knowledge_base, configured
     return settings, knowledge_base
 
 
@@ -2323,7 +2326,9 @@ def create_run(
     request: RunCreateRequest | DeepQueryRunCreateRequest,
     principal: Principal = Depends(_principal_dependency),
 ) -> dict:
-    settings, knowledge_base = _load_reader_knowledge_base(request.knowledge_base_id, principal)
+    settings, knowledge_base, configured_kb = _load_reader_knowledge_base(
+        request.knowledge_base_id, principal, include_configured=True
+    )
     _require_kb_permission(principal, request.knowledge_base_id)
     if request.operation == "deepquery":
         _require_raw_source_grants(principal, knowledge_base)
@@ -2375,13 +2380,13 @@ def create_run(
         if request.operation == "query":
             run, created = store.create_run(
                 request,
-                config_snapshot=knowledge_base.model_dump(mode="json"), owner_id=owner_id,
+                config_snapshot=configured_kb.model_dump(mode="json"), owner_id=owner_id,
             )
         else:
-            config_snapshot = knowledge_base.model_dump(mode="json")
+            config_snapshot = configured_kb.model_dump(mode="json")
             config_snapshot["_authorization"] = {
                 "principal_id": principal.principal_id,
-                "raw_source_ids": sorted(source.id for source in knowledge_base.raw_sources),
+                "raw_source_ids": sorted(source.id for source in configured_kb.raw_sources),
             }
             run, created = store.create_deepquery_run(
                 request,
