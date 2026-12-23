@@ -99,3 +99,122 @@ def test_ai_review_contract_rejects_unknown_fields():
             "summary": "ok",
             "unexpected": True,
         })
+
+
+def test_review_prompt_mentions_review_manifest_and_readonly_boundaries():
+    from engineer_wiki_web.production_worker import REVIEW_MANIFEST_FILE, make_review_prompt
+
+    prompt = make_review_prompt("sha256:" + "a" * 64, "sha256:" + "b" * 64)
+    assert f"./{REVIEW_MANIFEST_FILE}" in prompt
+    assert "不要运行 shell / 终端命令" in prompt
+    assert "不要请求额外权限" in prompt
+    assert "孤儿页面" in prompt
+
+
+def test_trae_production_host_execute_repairs_invalid_json_once_in_same_session(tmp_path, monkeypatch):
+    import json
+    import engineer_wiki_web.production_worker as module
+
+    repaired = {"status": "complete", "summary": "已写入候选页面", "limitations": []}
+    responses = [
+        ("Done editing!\n" + json.dumps(repaired, ensure_ascii=False) + "\nThanks.", "prod-sess-1"),
+        (json.dumps(repaired, ensure_ascii=False), "prod-sess-1"),
+    ]
+    calls = []
+    started_cb = lambda *_a: None
+    stopped_cb = lambda *_a: None
+
+    async def fake_run_turn(command, **kwargs):
+        calls.append((command, kwargs.copy()))
+        return responses.pop(0)
+
+    monkeypatch.setattr(module.shutil, "which", lambda _: "traecli")
+    monkeypatch.setattr(module, "run_turn", fake_run_turn)
+
+    host = module.TraeProductionHost()
+    result, session_id = host.execute(
+        tmp_path,
+        "执行 Ingest",
+        lambda: None,
+        on_process_started=started_cb,
+        on_process_stopped=stopped_cb,
+    )
+
+    assert result == repaired
+    assert session_id == "prod-sess-1"
+    assert len(calls) == 2
+    assert calls[1][1]["expected_session"] == "prod-sess-1"
+    assert calls[1][1]["on_process_started"] is started_cb
+    assert calls[1][1]["on_process_stopped"] is stopped_cb
+    assert "只修复 JSON 语法和格式" in calls[1][1]["prompt"]
+
+
+def test_trae_production_host_execute_stops_after_one_failed_json_repair(tmp_path, monkeypatch):
+    import engineer_wiki_web.production_worker as module
+
+    responses = [("not-json", "prod-sess-2"), ("still-not-json", "prod-sess-2")]
+    calls = []
+
+    async def fake_run_turn(command, **kwargs):
+        calls.append(kwargs.copy())
+        return responses.pop(0)
+
+    monkeypatch.setattr(module.shutil, "which", lambda _: "traecli")
+    monkeypatch.setattr(module, "run_turn", fake_run_turn)
+
+    host = module.TraeProductionHost()
+    with pytest.raises(module.ProductionFailure, match="一次格式修复后"):
+        host.execute(tmp_path, "执行 Ingest", lambda: None)
+
+    assert len(calls) == 2
+    assert calls[1]["expected_session"] == "prod-sess-2"
+
+
+def test_trae_production_host_review_repairs_invalid_json_once_in_same_session(tmp_path, monkeypatch):
+    import json
+    import engineer_wiki_web.production_worker as module
+
+    repaired = {"status": "complete", "outcome": "PASS", "summary": "审核通过", "findings": []}
+    responses = [
+        ("Review complete:\nnot valid json", "rev-sess-1"),
+        (json.dumps(repaired, ensure_ascii=False), "rev-sess-1"),
+    ]
+    calls = []
+
+    async def fake_run_turn(command, **kwargs):
+        calls.append((command, kwargs.copy()))
+        return responses.pop(0)
+
+    monkeypatch.setattr(module.shutil, "which", lambda _: "traecli")
+    monkeypatch.setattr(module, "run_turn", fake_run_turn)
+
+    host = module.TraeProductionHost()
+    result = host.review(tmp_path, "执行 AI Review", lambda: None)
+
+    assert result == repaired
+    assert len(calls) == 2
+    assert calls[0][1]["expected_session"] is None
+    assert calls[1][1]["expected_session"] == "rev-sess-1"
+    assert "只修复 JSON 语法和格式" in calls[1][1]["prompt"]
+
+
+def test_trae_production_host_review_stops_after_one_failed_json_repair(tmp_path, monkeypatch):
+    import engineer_wiki_web.production_worker as module
+
+    responses = [("not-json", "rev-sess-2"), ("still-not-json", "rev-sess-2")]
+    calls = []
+
+    async def fake_run_turn(command, **kwargs):
+        calls.append(kwargs.copy())
+        return responses.pop(0)
+
+    monkeypatch.setattr(module.shutil, "which", lambda _: "traecli")
+    monkeypatch.setattr(module, "run_turn", fake_run_turn)
+
+    host = module.TraeProductionHost()
+    with pytest.raises(module.ProductionFailure, match="一次格式修复后"):
+        host.review(tmp_path, "执行 AI Review", lambda: None)
+
+    assert len(calls) == 2
+    assert calls[1]["expected_session"] == "rev-sess-2"
+

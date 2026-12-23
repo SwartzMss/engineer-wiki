@@ -27,7 +27,7 @@ from .snapshot_service import SnapshotService
 
 
 _LINE_LOCATOR = re.compile(
-    r"^(git|filesystem)\.line_range\((.+)#L([1-9][0-9]*)-L([1-9][0-9]*)\)$"
+    r"^(git|filesystem)\.line_range\((.+)#L([1-9][0-9]*)(?:-L([1-9][0-9]*))?\)$"
 )
 _DOCUMENT_LOCATOR = re.compile(
     r"^document\.block\((.+)#(paragraph:[1-9][0-9]*|"
@@ -52,7 +52,8 @@ def _parse_locator(locator: str) -> dict:
     line = _LINE_LOCATOR.fullmatch(locator)
     if line:
         adapter, encoded_path, start, end = line.groups()
-        start_line, end_line = int(start), int(end)
+        start_line = int(start)
+        end_line = int(end) if end is not None else start_line
         if start_line > end_line:
             raise ValueError("Evidence Locator 起始行大于结束行")
         return {

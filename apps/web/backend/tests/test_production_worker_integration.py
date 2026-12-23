@@ -563,3 +563,77 @@ def test_cancel_api_uses_supervisor_for_interrupted_attempt(
     assert response.json()["status"] == "cancelled"
     assert supervisors[0].calls == [(queued["job_id"], lease["attempt_id"])]
 
+
+def test_ai_review_writes_readonly_review_manifest_covering_orphan_and_diff_files(
+    tmp_path, monkeypatch,
+):
+    import stat as stat_module
+    from engineer_wiki_web.production_worker import REVIEW_MANIFEST_FILE
+
+    _configure_workspace(tmp_path, monkeypatch)
+    client, queued = _create_job(tmp_path, monkeypatch)
+
+    observed: dict = {}
+
+    class _ManifestInspectingHost(_FakeProductionHost):
+        def execute(
+            self, workspace, prompt, checkpoint, expected_session=None,
+            on_process_started=None, on_process_stopped=None,
+        ):
+            result, session_id = super().execute(
+                workspace, prompt, checkpoint, expected_session,
+                on_process_started, on_process_stopped,
+            )
+            orphan = Path(workspace) / "orphan" / "unlinked.md"
+            orphan.parent.mkdir(parents=True, exist_ok=True)
+            orphan.write_text("# Orphan Page\n\nNot linked from index.\n", encoding="utf-8")
+            return result, session_id
+
+        def review(
+            self, workspace, prompt, checkpoint,
+            on_process_started=None, on_process_stopped=None,
+        ):
+            root = Path(workspace)
+            manifest_path = root / REVIEW_MANIFEST_FILE
+            assert manifest_path.is_file()
+            assert not (root / "base" / REVIEW_MANIFEST_FILE).exists()
+            assert not (root / "candidate" / REVIEW_MANIFEST_FILE).exists()
+            assert not (manifest_path.lstat().st_mode & stat_module.S_IWUSR)
+            observed["manifest"] = json.loads(manifest_path.read_text(encoding="utf-8"))
+            observed["prompt"] = prompt
+            return super().review(
+                workspace, prompt, checkpoint,
+                on_process_started=on_process_started,
+                on_process_stopped=on_process_stopped,
+            )
+
+    settings = Settings(
+        workspace_root=tmp_path.resolve(),
+        config_path=tmp_path / "config.yaml",
+        config_display_path="config.yaml",
+    )
+    worker = ProductionWorker(
+        tmp_path.resolve(),
+        RunStore.for_workspace(tmp_path),
+        _ManifestInspectingHost(),
+        "worker-review-manifest",
+        settings=settings,
+    )
+    delivered = worker.run_once()
+    assert delivered is not None
+    assert delivered["status"] == "delivered"
+
+    manifest = observed["manifest"]
+    assert manifest["manifest_version"] == 1
+    assert manifest["changed_files"]["added"] == ["orphan/unlinked.md"]
+    assert manifest["changed_files"]["modified"] == ["index.md"]
+    assert manifest["changed_files"]["deleted"] == []
+    assert manifest["diff_summary"]["added"] == 1
+    assert manifest["diff_summary"]["modified"] == 1
+    assert manifest["diff_summary"]["deleted"] == 0
+    candidate_paths = {item["path"] for item in manifest["candidate_files"]}
+    assert "orphan/unlinked.md" in candidate_paths
+    assert "index.md" in candidate_paths
+    assert f"./{REVIEW_MANIFEST_FILE}" in observed["prompt"]
+
+

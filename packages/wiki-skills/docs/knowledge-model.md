@@ -101,7 +101,7 @@ source=<source-id-or-stable-location>; revision=<immutable-revision>; locator=<a
 
 - `source`、`revision` 和 `locator` 必须各出现一次；`kind` 可选，仅作分类 token，不是封闭枚举。 文档 Locator 必须同时记录原始文件 `file_sha256` 和 `parser_version`。
 - 如果 `source` 是 ID，必须能在 `sources.yaml` 中找到；没有登记文件时，`source` 必须是足以唯一识别来源的稳定位置。
-- Git 行范围使用 `git.line_range(<repo-relative-path>#L<start>-L<end>)`；Filesystem 行范围使用 `filesystem.line_range(<source-relative-path>#L<start>-L<end>)`。行号从 1 开始。
+- Git 行范围使用 `git.line_range(<repo-relative-path>#L<start>-L<end>)`；Filesystem 行范围使用 `filesystem.line_range(<source-relative-path>#L<start>-L<end>)`；单行也允许简写为 `#L<line>`（等价于 `#L<line>-L<line>`）。行号从 1 开始。
 - DOCX 使用 `document.block(<source-relative-path>#<block-locator>)`；block locator 如 `paragraph:12`、`table:2/row:3/cell:1`。
 - Locator 路径使用相对来源根目录的 POSIX 路径，并按[Filesystem Source 规则](filesystem-source.md)进行百分号编码；行范围分隔符 `#L` 保持原样。
 - 字段以分号分隔；字段值不得包含未转义分号。若 `source` 使用位置而非 ID，该位置使用稳定的 POSIX 相对路径并进行百分号编码。`kind` 使用单个短 token，例如 `implementation`、`design-intent` 或 `test-result`。

@@ -525,6 +525,15 @@ def make_deepquery_search_followup_prompt(results: list[dict]) -> str:
     )
 
 
+DEEPQUERY_REPAIR_PROMPT = (
+    "上一轮最终回复的 JSON 格式无法解析。请只修复 JSON 语法和格式，不要重新调查、读取新文件、补充事实或改变原结论。"
+    "不要运行 shell / 终端命令，不要请求额外权限。"
+    "必须逐字保留上一条回复的意图及字段值：若上一条是搜索或文件请求，原样保留 status 与 searches / files / reason；"
+    "若上一条是最终答案，原样保留 outcome、answer 以及 citations 中每条引用的 source_id、revision、path、line_start、line_end、locator，不得改写或编造。"
+    "最终只返回一个严格 JSON 对象，不使用代码围栏，不输出解释或其他文字。"
+)
+
+
 class TraeDeepQueryHost:
     def __init__(self, timeout: float = 900):
         executable = shutil.which("traecli")
@@ -541,15 +550,27 @@ class TraeDeepQueryHost:
         if skill is None or skill["status"] != "available":
             detail = skill["message"] if skill else "Skill 检查结果缺失"
             raise QueryFailure(f"无法调用 wiki-deepquery Skill：{detail}。请安装并启用该 Skill 后重试。")
-        output, session_id = asyncio.run(run_turn(
-            self.command, workspace=str(workspace), env=os.environ.copy(),
-            prompt=prompt, checkpoint=checkpoint, timeout=self.timeout,
-            expected_session=expected_session,
-        ))
+
+        def run(prompt_text, session):
+            return asyncio.run(run_turn(
+                self.command, workspace=str(workspace), env=os.environ.copy(),
+                prompt=prompt_text, checkpoint=checkpoint, timeout=self.timeout,
+                expected_session=session,
+            ))
+
+        output, session_id = run(prompt, expected_session)
         try:
             return parse_final_answer(output), session_id
-        except (ValueError, RecursionError) as error:
-            raise QueryFailure("DeepQuery 最终回复不是唯一且有效的 JSON 对象") from error
+        except (ValueError, RecursionError):
+            repaired_output, repaired_session_id = run(DEEPQUERY_REPAIR_PROMPT, session_id)
+            if repaired_session_id != session_id:
+                raise QueryFailure("DeepQuery ACP JSON 修复未能保持原 Session")
+            try:
+                return parse_final_answer(repaired_output), session_id
+            except (ValueError, RecursionError) as error:
+                raise QueryFailure(
+                    "DeepQuery 最终回复在一次格式修复后仍不是唯一且有效的 JSON 对象"
+                ) from error
 
 
 def _run_root(store: RunStore, run_id: str) -> Path:
