@@ -2065,14 +2065,23 @@ class RunStore:
             turn = connection.execute("SELECT * FROM chat_turns WHERE run_id=?", (run_id,)).fetchone()
             if turn is None:
                 raise RunStateConflict("执行不属于 Chat 会话")
+            session = connection.execute(
+                "SELECT snapshot_id, visibility_manifest_id FROM chat_sessions WHERE chat_id=?",
+                (turn["chat_id"],),
+            ).fetchone()
             previous = connection.execute("""SELECT t.acp_session_id, t.cwd, r.execution_status
                 FROM chat_turns t JOIN runs r ON r.run_id=t.run_id
                 WHERE t.chat_id=? AND t.turn=?""", (turn["chat_id"], turn["turn"] - 1)).fetchone()
             if turn["turn"] > 1 and (previous is None or previous["execution_status"] != "completed"
                                     or not previous["acp_session_id"] or not previous["cwd"]):
                 raise RunStateConflict("上轮 ACP 会话不能恢复")
-            return {"chat_id": turn["chat_id"], "expected_session": previous["acp_session_id"] if previous else None,
-                    "cwd": previous["cwd"] if previous else None}
+            return {
+                "chat_id": turn["chat_id"],
+                "snapshot_id": session["snapshot_id"] if session else None,
+                "visibility_manifest_id": session["visibility_manifest_id"] if session else None,
+                "expected_session": previous["acp_session_id"] if previous else None,
+                "cwd": previous["cwd"] if previous else None,
+            }
 
     def update_chat_preview(self, run_id: str, worker_id: str, preview: str) -> None:
         with self._transaction() as connection:
