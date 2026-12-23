@@ -10,6 +10,7 @@ on:
       - ".github/workflows/wiki-web.yml"
       - "apps/web/**"
       - "packages/wiki-document/**"
+      - "packages/wiki-code-intel/**"
   pull_request:
     paths:
       - "README.md"
@@ -18,6 +19,7 @@ on:
       - ".github/workflows/wiki-web.yml"
       - "apps/web/**"
       - "packages/wiki-document/**"
+      - "packages/wiki-code-intel/**"
   workflow_dispatch:
 
 permissions:
@@ -40,6 +42,7 @@ jobs:
           cache-dependency-path: |
             apps/web/pyproject.toml
             packages/wiki-document/pyproject.toml
+            packages/wiki-code-intel/pyproject.toml
       - name: Install Web and shared Parser
         run: python apps/web/scripts/install.py --dev
       - name: Run backend tests

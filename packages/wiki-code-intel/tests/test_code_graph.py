@@ -146,3 +146,34 @@ def test_extracts_multilanguage_graphs_with_revision_and_sqlite_persistence(tmp_
 
     deps = store.get_file_dependencies("pkg/service.py")
     assert any(d["target_file"] == "pkg/auth.py" for d in deps["imports"])
+
+
+def test_extract_code_graph_from_blobs_supports_pinned_git_revision_without_disk():
+    from engineer_wiki_code_intel import SourceRevision, extract_code_graph_from_blobs
+
+    rev = SourceRevision(
+        source_id="git-src",
+        adapter="git",
+        revision="a" * 40,
+        root_path="",
+        is_dirty=False,
+    )
+    snapshot = extract_code_graph_from_blobs(
+        rev,
+        [
+            ("pkg/leaf.py", b"def leaf_fn():\n    return 42\n"),
+            ("pkg/entry.py", b"from pkg.leaf import leaf_fn\n\ndef entry_fn():\n    return leaf_fn()\n"),
+            ("README.md", b"# ignored markdown\n"),
+        ],
+    )
+    assert len(snapshot.files) == 2
+    sym_ids = {s.symbol_id for s in snapshot.symbols}
+    assert sym_ids == {"pkg/leaf.py::leaf_fn", "pkg/entry.py::entry_fn"}
+    assert all(s.locator.startswith("git.line_range(") for s in snapshot.symbols)
+    resolved = {
+        (e.caller_symbol_id, e.callee_symbol_id)
+        for e in snapshot.call_edges
+        if e.resolution_status == "resolved"
+    }
+    assert ("pkg/entry.py::entry_fn", "pkg/leaf.py::leaf_fn") in resolved
+
