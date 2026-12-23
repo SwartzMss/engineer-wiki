@@ -265,6 +265,42 @@ class ValidationTests(unittest.TestCase):
             report = Validator(root).run()
         self.assertIn("INVALID_MARKDOWN_FENCE", {item["code"] for item in report["findings"]})
 
+    def test_single_line_locator_shorthand_is_accepted_and_malformed_rejected(self):
+        for adapter, revision, prefix in (
+            ("git", "a" * 40, "git.line_range"),
+            ("filesystem", "sha256:" + "b" * 64, "filesystem.line_range"),
+        ):
+            with self.subTest(adapter=adapter), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "sources.yaml").write_text(
+                    f"schema_version: 1\nsources:\n  - id: code\n    adapter: {adapter}\n"
+                    f"    location: ../code\n    revision: {revision}\n",
+                    encoding="utf-8",
+                )
+                page = root / "index.md"
+                page.write_text(
+                    "# Code\n\nSingle line fact. [^e1]\n\n"
+                    f"[^e1]: source=code; revision={revision}; locator={prefix}(src/startup.cpp#L1); kind=implementation\n",
+                    encoding="utf-8",
+                )
+                report = Validator(root).run()
+                self.assertEqual(report["deterministic_status"], "PASS", report["findings"])
+                self.assertEqual(report["evidence_checked"], 1)
+
+                for bad_suffix, expected_code in (
+                    ("#L0", "INVALID_LOCATOR"),
+                    ("#L1-", "INVALID_LOCATOR"),
+                    ("#L1-2", "INVALID_LOCATOR"),
+                    ("#L5-L3", "INVALID_LOCATOR_RANGE"),
+                ):
+                    page.write_text(
+                        "# Code\n\nBad fact. [^e1]\n\n"
+                        f"[^e1]: source=code; revision={revision}; locator={prefix}(src/startup.cpp{bad_suffix})\n",
+                        encoding="utf-8",
+                    )
+                    bad_report = Validator(root).run()
+                    self.assertIn(expected_code, {item["code"] for item in bad_report["findings"]}, bad_suffix)
+
     def test_cli_exit_codes_and_json_output(self):
         valid = subprocess.run([sys.executable, str(SCRIPT), str(FIXTURES / "valid"), "--json"], capture_output=True, text=True, encoding="utf-8")
         invalid = subprocess.run([sys.executable, str(SCRIPT), str(FIXTURES / "invalid"), "--json"], capture_output=True, text=True, encoding="utf-8")

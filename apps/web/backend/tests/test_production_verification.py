@@ -363,3 +363,57 @@ def test_transient_catalog_failure_remains_retryable(tmp_path):
     assert report["status"] == "BLOCKED"
     assert report["findings"][0]["failure_code"] == "RETRYABLE_ERROR"
     assert report["findings"][0]["status"] == "unverified"
+
+
+def test_verifies_single_line_locator_shorthand_and_rejects_out_of_range_or_malformed(tmp_path):
+    import pytest
+    from engineer_wiki_web.production_verification import _parse_locator
+
+    parsed_fs = _parse_locator("filesystem.line_range(src/boot.cpp#L1)")
+    assert parsed_fs == {
+        "kind": "line_range",
+        "adapter": "filesystem",
+        "path": "src/boot.cpp",
+        "line_start": 1,
+        "line_end": 1,
+    }
+    parsed_git = _parse_locator("git.line_range(src/boot.cpp#L7)")
+    assert parsed_git["line_start"] == 7 and parsed_git["line_end"] == 7
+
+    for bad in (
+        "filesystem.line_range(src/boot.cpp#L0)",
+        "filesystem.line_range(src/boot.cpp#L1-)",
+        "filesystem.line_range(src/boot.cpp#L1-2)",
+        "filesystem.line_range(src/boot.cpp#L5-L3)",
+    ):
+        with pytest.raises(ValueError):
+            _parse_locator(bad)
+
+    workspace = tmp_path / "workspace"
+    source = workspace / "raw" / "source-a"
+    (source / "src").mkdir(parents=True)
+    (source / "src" / "boot.cpp").write_text("constexpr int kTimeout = 500;\n", encoding="utf-8")
+    knowledge_base = _kb("filesystem", "raw/source-a")
+    revision, catalog_digest = _catalog_record(
+        knowledge_base, workspace, tmp_path / "single-line-catalog",
+    )
+
+    ok_dep = _dependency(
+        knowledge_base, revision, catalog_digest, "filesystem.line_range(src/boot.cpp#L1)",
+    )
+    ok_report = verify_source_evidence(
+        knowledge_base, workspace, ok_dep, "principal-a", _Authorized(),
+    )
+    assert ok_report["status"] == "PASS"
+    assert ok_report["findings"][0]["status"] == "verified"
+
+    oob_dep = _dependency(
+        knowledge_base, revision, catalog_digest, "filesystem.line_range(src/boot.cpp#L2)",
+    )
+    oob_report = verify_source_evidence(
+        knowledge_base, workspace, oob_dep, "principal-a", _Authorized(),
+    )
+    assert oob_report["status"] == "FAIL"
+    assert oob_report["findings"][0]["status"] == "contradicted"
+    assert oob_report["findings"][0]["failure_code"] == "CONTRADICTED"
+

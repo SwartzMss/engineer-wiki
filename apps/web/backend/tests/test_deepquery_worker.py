@@ -743,3 +743,84 @@ def test_agent_cannot_supply_server_owned_evidence_verification_fields():
                 "file_sha256": "b" * 64,
             }],
         })
+
+
+def _available_deepquery_discovery():
+    return {
+        "skills": [
+            {"name": "wiki-deepquery", "status": "available", "message": "已发现"},
+        ],
+    }
+
+
+def test_trae_deepquery_host_repairs_invalid_json_once_in_same_session(tmp_path, monkeypatch):
+    import engineer_wiki_web.deepquery_worker as module
+
+    repaired_payload = {
+        "status": "need_files",
+        "files": [{"source_id": "source-code", "path": "src/startup.cpp"}],
+        "reason": "Inspect startup timeout",
+    }
+    responses = [
+        ("Here is my request:\n```json\n{\"status\":\"need_files\"}\n```\nExtra trailing commentary", "dq-session-1"),
+        (json.dumps(repaired_payload, ensure_ascii=False), "dq-session-1"),
+    ]
+    calls = []
+
+    async def fake_run_turn(command, **kwargs):
+        calls.append((command, kwargs.copy()))
+        return responses.pop(0)
+
+    monkeypatch.setattr(module.shutil, "which", lambda _: "traecli")
+    monkeypatch.setattr(module, "run_turn", fake_run_turn)
+    monkeypatch.setattr(module, "discover_skills", _available_deepquery_discovery)
+
+    host = module.TraeDeepQueryHost()
+    result, session_id = host.execute(tmp_path, "调查启动超时", lambda: None)
+
+    assert result == repaired_payload
+    assert session_id == "dq-session-1"
+    assert len(calls) == 2
+    assert calls[0][1]["prompt"] == "调查启动超时"
+    assert calls[1][1]["expected_session"] == "dq-session-1"
+    assert "只修复 JSON 语法和格式" in calls[1][1]["prompt"]
+
+
+def test_trae_deepquery_host_stops_after_one_failed_json_repair(tmp_path, monkeypatch):
+    import engineer_wiki_web.deepquery_worker as module
+
+    responses = [("not-json", "dq-session-2"), ("still-not-json", "dq-session-2")]
+    calls = []
+
+    async def fake_run_turn(command, **kwargs):
+        calls.append(kwargs.copy())
+        return responses.pop(0)
+
+    monkeypatch.setattr(module.shutil, "which", lambda _: "traecli")
+    monkeypatch.setattr(module, "run_turn", fake_run_turn)
+    monkeypatch.setattr(module, "discover_skills", _available_deepquery_discovery)
+
+    host = module.TraeDeepQueryHost()
+    with pytest.raises(module.QueryFailure, match="一次格式修复后"):
+        host.execute(tmp_path, "调查启动超时", lambda: None)
+
+    assert len(calls) == 2
+    assert calls[1]["expected_session"] == "dq-session-2"
+
+
+def test_trae_deepquery_host_rejects_session_change_during_json_repair(tmp_path, monkeypatch):
+    import engineer_wiki_web.deepquery_worker as module
+
+    responses = [("not-json", "dq-session-3"), ('{"status":"complete"}', "dq-session-other")]
+
+    async def fake_run_turn(command, **kwargs):
+        return responses.pop(0)
+
+    monkeypatch.setattr(module.shutil, "which", lambda _: "traecli")
+    monkeypatch.setattr(module, "run_turn", fake_run_turn)
+    monkeypatch.setattr(module, "discover_skills", _available_deepquery_discovery)
+
+    host = module.TraeDeepQueryHost()
+    with pytest.raises(module.QueryFailure, match="未能保持原 Session"):
+        host.execute(tmp_path, "调查启动超时", lambda: None)
+

@@ -502,10 +502,10 @@ class Validator:
             return
         if locator.startswith("git.line_range("):
             expected_adapter = "git"
-            match = re.fullmatch(r"git\.line_range\((.+)#L([1-9][0-9]*)-L([1-9][0-9]*)\)", locator)
+            match = re.fullmatch(r"git\.line_range\((.+)#L([1-9][0-9]*)(?:-L([1-9][0-9]*))?\)", locator)
         elif locator.startswith("filesystem.line_range("):
             expected_adapter = "filesystem"
-            match = re.fullmatch(r"filesystem\.line_range\((.+)#L([1-9][0-9]*)-L([1-9][0-9]*)\)", locator)
+            match = re.fullmatch(r"filesystem\.line_range\((.+)#L([1-9][0-9]*)(?:-L([1-9][0-9]*))?\)", locator)
         elif locator.startswith("document.block("):
             expected_adapter = None
             match = re.fullmatch(r"document\.block\((.+)#(paragraph:[1-9][0-9]*|table:[1-9][0-9]*/row:[1-9][0-9]*/cell:[1-9][0-9]*|section:[1-9][0-9]*/(?:header|footer)/paragraph:[1-9][0-9]*)\)", locator)
@@ -535,7 +535,8 @@ class Validator:
             self.add("error", "INVALID_LOCATOR_PATH", relative, f"第 {line_number} 行 Locator 路径无效: {exc}")
             return
         if expected_adapter in {"git", "filesystem"} and len(match.groups()) >= 3:
-            start, end = int(match.group(2)), int(match.group(3))
+            start = int(match.group(2))
+            end = int(match.group(3)) if match.group(3) is not None else start
             if start > end:
                 self.add("error", "INVALID_LOCATOR_RANGE", relative, f"第 {line_number} 行 Locator 起始行大于结束行")
                 return

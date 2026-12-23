@@ -11,7 +11,7 @@ source=<source-id-or-stable-location>; revision=<immutable-revision>; locator=<a
 - `source`、`revision`、`locator` 各出现一次。`kind` 是可选的单个分类 token，例如 `implementation`、`design-intent` 或 `test-result`。`document.block(...)` Locator 必须额外包含 `file_sha256` 和 `parser_version`，且各出现一次。字段值中不得出现未转义的分号。
 - Source ID 必须能在工作区根目录的 `sources.yaml` 中解析到唯一来源。一次性单来源任务若没有登记文件，`source` 应使用可唯一识别来源的稳定 POSIX 相对路径，并进行百分号编码。
 - Git Revision 使用完整 commit SHA，Filesystem Revision 使用 `sha256:<inventory-digest>`。引用可以绑定实际使用的历史版本。无法重新读取历史版本时，记录为未验证。
-- 行范围使用 `git.line_range(<repo-relative-path>#L<start>-L<end>)` 或 `filesystem.line_range(<source-relative-path>#L<start>-L<end>)`。行号从 1 开始，起止行均包含在范围内。
+- 行范围使用 `git.line_range(<repo-relative-path>#L<start>-L<end>)` 或 `filesystem.line_range(<source-relative-path>#L<start>-L<end>)`；单行也允许简写为 `#L<line>`（等价于 `#L<line>-L<line>`）。行号从 1 开始，起止行均包含在范围内。
 - Git 和 filesystem 来源中的 DOCX 均使用 `document.block(<source-relative-path>#<block-locator>)`，Revision 仍采用来源 Adapter 对应的格式。DOCX 段落示例：`document.block(specs/power.docx#paragraph:12)`；表格单元格示例：`document.block(specs/power.docx#table:2/row:3/cell:1)`；页眉 / 页脚示例：`document.block(specs/power.docx#section:1/header/paragraph:1)`。
 - 文档 Evidence 还必须包含 `file_sha256=<64 位小写 SHA-256>` 和 `parser_version=<版本>`，分别绑定原始文档字节和解析器版本。普通源码 / 文本 Evidence 不要求这两个字段。
 - Locator 的文件路径相对于来源根目录，使用下文的 POSIX 路径编码规则。路径中的 `#` 必须百分号编码；行范围语法 `#L` 和文档 block Locator 分隔符保留原样。逐条核对引用是否支持紧邻的陈述。

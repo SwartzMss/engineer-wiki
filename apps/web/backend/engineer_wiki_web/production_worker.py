@@ -175,6 +175,23 @@ def _acp_command(executable: str, *, read_only: bool) -> list[str]:
     return [executable, "--sandbox", "workspace-write", "--permission-mode", "auto", "acp", "serve"]
 
 
+REVIEW_MANIFEST_FILE = ".review-manifest.json"
+
+PRODUCTION_REPAIR_PROMPT = (
+    "上一轮最终回复的 JSON 格式无法解析。请只修复 JSON 语法和格式，不要再次修改任何 Wiki 文件、"
+    "不要运行工具或 shell 命令、不要请求额外权限，也不要改变原意。"
+    "必须逐字保留上一条回复的意图及字段值（search / need_files / complete，包括 source_id、path、searches、files、summary、limitations）。"
+    "最终只返回一个严格 JSON 对象，不使用代码围栏，不输出解释或其他文字。"
+)
+
+REVIEW_REPAIR_PROMPT = (
+    "上一轮 AI Review 最终回复的 JSON 格式无法解析。请只修复 JSON 语法和格式，不要重新读取文件、"
+    "不要运行 shell / 终端命令、不要请求额外权限，也不要增删或改变原审核结论。"
+    "必须逐字保留上一条回复的 status、outcome、summary 与 findings 数组内容。"
+    "最终只返回一个严格 JSON 对象，不使用代码围栏，不输出解释或其他文字。"
+)
+
+
 class TraeProductionHost:
     def __init__(self, timeout: float = 1800):
         executable = shutil.which("traecli")
@@ -188,37 +205,60 @@ class TraeProductionHost:
 
     def execute(self, workspace, prompt, checkpoint, expected_session=None,
                 on_process_started=None, on_process_stopped=None):
-        output, session_id = asyncio.run(run_turn(
-            self.write_command,
-            workspace=str(workspace),
-            env=os.environ.copy(),
-            prompt=prompt,
-            checkpoint=checkpoint,
-            timeout=self.timeout,
-            expected_session=expected_session,
-            on_process_started=on_process_started,
-            on_process_stopped=on_process_stopped,
-        ))
+        def run(prompt_text, session):
+            return asyncio.run(run_turn(
+                self.write_command,
+                workspace=str(workspace),
+                env=os.environ.copy(),
+                prompt=prompt_text,
+                checkpoint=checkpoint,
+                timeout=self.timeout,
+                expected_session=session,
+                on_process_started=on_process_started,
+                on_process_stopped=on_process_stopped,
+            ))
+
+        output, session_id = run(prompt, expected_session)
         try:
             return parse_final_answer(output), session_id
-        except (ValueError, RecursionError) as error:
-            raise ProductionFailure("Production ACP 最终回复不是唯一且有效的 JSON 对象") from error
+        except (ValueError, RecursionError):
+            repaired_output, repaired_session_id = run(PRODUCTION_REPAIR_PROMPT, session_id)
+            if repaired_session_id != session_id:
+                raise ProductionFailure("Production ACP JSON 修复未能保持原 Session")
+            try:
+                return parse_final_answer(repaired_output), session_id
+            except (ValueError, RecursionError) as error:
+                raise ProductionFailure(
+                    "Production ACP 最终回复在一次格式修复后仍不是唯一且有效的 JSON 对象"
+                ) from error
 
     def review(self, workspace, prompt, checkpoint, on_process_started=None, on_process_stopped=None):
-        output, _ = asyncio.run(run_turn(
-            self.read_command,
-            workspace=str(workspace),
-            env=os.environ.copy(),
-            prompt=prompt,
-            checkpoint=checkpoint,
-            timeout=min(self.timeout, 900),
-            on_process_started=on_process_started,
-            on_process_stopped=on_process_stopped,
-        ))
+        def run(prompt_text, session):
+            return asyncio.run(run_turn(
+                self.read_command,
+                workspace=str(workspace),
+                env=os.environ.copy(),
+                prompt=prompt_text,
+                checkpoint=checkpoint,
+                timeout=min(self.timeout, 900),
+                expected_session=session,
+                on_process_started=on_process_started,
+                on_process_stopped=on_process_stopped,
+            ))
+
+        output, session_id = run(prompt, None)
         try:
             return parse_final_answer(output)
-        except (ValueError, RecursionError) as error:
-            raise ProductionFailure("AI Review 最终回复不是唯一且有效的 JSON 对象") from error
+        except (ValueError, RecursionError):
+            repaired_output, repaired_session_id = run(REVIEW_REPAIR_PROMPT, session_id)
+            if repaired_session_id != session_id:
+                raise ProductionFailure("AI Review ACP JSON 修复未能保持原 Session")
+            try:
+                return parse_final_answer(repaired_output)
+            except (ValueError, RecursionError) as error:
+                raise ProductionFailure(
+                    "AI Review 最终回复在一次格式修复后仍不是唯一且有效的 JSON 对象"
+                ) from error
 
 
 def make_production_prompt(
@@ -261,7 +301,10 @@ def make_production_prompt(
         "只有在已完成实际调查并写入 Candidate Wiki 后，才返回最终 JSON："
         '{"status":"complete","summary":"...","limitations":[]}。'
         "每轮最终只返回上述单个严格 JSON 对象，不要使用代码围栏，不要在 JSON 前后输出解释文字；不要重复请求已经读取过的文件。"
-        "优先维护已有页面并保留仍然有效的人工内容。重要事实必须就近记录 Source、不可变 Revision 和精确 Locator。"
+        "优先维护已有页面并保留仍然有效的人工内容。重要事实必须就近记录 Source、不可变 Revision 和精确 Locator："
+        "代码/文本行范围用 `git.line_range(path#L<start>-L<end>)` 或 `filesystem.line_range(path#L<start>-L<end>)`"
+        "（单行可用 `#L<line>` 或 `#L<line>-L<line>`，行号从 1 开始）；"
+        "DOCX 用 `document.block(path#<block-locator>)` 并附 `file_sha256` 与 `parser_version`。"
         "无法读取或无法验证的资料必须列入 limitations，不得编造 Evidence。"
         "\n\n本次任务：\n"
         + json.dumps({
@@ -309,11 +352,15 @@ def make_search_followup_prompt(
 
 def make_review_prompt(base_snapshot_id: str, candidate_snapshot_id: str) -> str:
     return (
-        "你是独立的 Engineer Wiki Candidate 审核者。当前目录只包含只读的 base/ 和 candidate/ 两个完整 Wiki 快照。"
+        "你是独立的 Engineer Wiki Candidate 审核者。当前目录包含只读的 base/、candidate/ 两个完整 Wiki 快照，"
+        f"以及平台生成的只读目录清单 ./{REVIEW_MANIFEST_FILE}。"
+        f"请先直接读取 ./{REVIEW_MANIFEST_FILE} 获取 base/ 与 candidate/ 的完整文件列表和变更摘要（added/modified/deleted），"
+        "再按清单中的显式路径直接读取相关 Markdown 页面（覆盖所有新增、修改、删除及可能未入索引的孤儿页面），"
+        "不要依赖目录枚举或 Glob。"
         "请独立比较两者，检查知识正确性风险、关键流程遗漏、页面冲突、过度泛化、无依据陈述、"
-        "Evidence 格式与覆盖、索引链接和人工内容保护。"
+        "Evidence 格式与覆盖、索引链接、孤儿页面和人工内容保护。"
         "不要修改文件，不要运行 shell / 终端命令，不要请求额外权限，不要访问网络或工作目录之外；"
-        "仅使用只读文件浏览与读取工具检查 base/ 和 candidate/ 下的 Markdown 文件。"
+        "仅使用只读文件读取工具检查清单和 base/、candidate/ 下的文件。"
         "本轮没有挂载 Raw Source，因此不得声称已重新读取原始来源或验证 Evidence 内容；"
         "将需要 Raw 复核的项目明确列为限制。"
         "不要使用代码围栏，不要在 JSON 前后输出任何解释文字，最终只返回一个严格 JSON 对象："
@@ -495,6 +542,65 @@ def _raw_file_text(raw_view: Path, loaded: dict) -> str:
     if loaded.get("content_type") == "document":
         return json.dumps(json.loads(data.decode("utf-8")), ensure_ascii=False, separators=(",", ":"))
     return data.decode("utf-8", errors="strict")
+
+
+def _write_review_manifest(
+    review_root: Path,
+    base_snapshot_id: str,
+    candidate_snapshot_id: str,
+    base_inventory: dict[str, tuple[Path, str]],
+    candidate_inventory: dict[str, tuple[Path, str]],
+) -> dict:
+    base_paths = set(base_inventory)
+    candidate_paths = set(candidate_inventory)
+    added = sorted(candidate_paths - base_paths)
+    deleted = sorted(base_paths - candidate_paths)
+    modified = sorted(
+        path for path in (base_paths & candidate_paths)
+        if base_inventory[path][1] != candidate_inventory[path][1]
+    )
+    unchanged = sorted(
+        path for path in (base_paths & candidate_paths)
+        if base_inventory[path][1] == candidate_inventory[path][1]
+    )
+    manifest = {
+        "manifest_version": 1,
+        "base_snapshot_id": base_snapshot_id,
+        "candidate_snapshot_id": candidate_snapshot_id,
+        "diff_summary": {
+            "added": len(added),
+            "modified": len(modified),
+            "deleted": len(deleted),
+            "unchanged": len(unchanged),
+        },
+        "changed_files": {
+            "added": added,
+            "modified": modified,
+            "deleted": deleted,
+        },
+        "base_files": [
+            {
+                "path": rel,
+                "sha256": digest,
+                "size_bytes": file_path.lstat().st_size,
+            }
+            for rel, (file_path, digest) in sorted(base_inventory.items())
+        ],
+        "candidate_files": [
+            {
+                "path": rel,
+                "sha256": digest,
+                "size_bytes": file_path.lstat().st_size,
+            }
+            for rel, (file_path, digest) in sorted(candidate_inventory.items())
+        ],
+    }
+    manifest_path = review_root / REVIEW_MANIFEST_FILE
+    manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+        encoding="utf-8",
+    )
+    return manifest
 
 
 class ProductionWorker:
@@ -755,10 +861,21 @@ class ProductionWorker:
         try:
             shutil.copytree(base_wiki, review_root / "base")
             shutil.copytree(candidate_wiki, review_root / "candidate")
-            set_tree_readonly(review_root)
-            _, _, base_check, _, _ = snapshot_service._inventory(review_root / "base")
-            _, _, candidate_check, _, _ = snapshot_service._inventory(review_root / "candidate")
+            _, base_inventory, base_check, _, _ = snapshot_service._inventory(review_root / "base")
+            _, candidate_inventory, candidate_check, _, _ = snapshot_service._inventory(review_root / "candidate")
             if base_check != base_snapshot_id or candidate_check != candidate_snapshot_id:
+                raise ProductionFailure("AI Review 输入副本与冻结 Snapshot 不一致")
+            _write_review_manifest(
+                review_root,
+                base_snapshot_id,
+                candidate_snapshot_id,
+                base_inventory,
+                candidate_inventory,
+            )
+            set_tree_readonly(review_root)
+            _, _, base_after, _, _ = snapshot_service._inventory(review_root / "base")
+            _, _, candidate_after, _, _ = snapshot_service._inventory(review_root / "candidate")
+            if base_after != base_snapshot_id or candidate_after != candidate_snapshot_id:
                 raise ProductionFailure("AI Review 输入副本与冻结 Snapshot 不一致")
             raw = self.host.review(
                 review_root,
