@@ -12,6 +12,7 @@ from pathlib import Path
 APP_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = Path(__file__).resolve().parents[3]
 PARSER_ROOT = REPO_ROOT / "packages" / "wiki-document"
+CODE_INTEL_ROOT = REPO_ROOT / "packages" / "wiki-code-intel"
 
 
 def run_pip(*arguments: str) -> None:
@@ -56,6 +57,9 @@ def main(argv: list[str] | None = None) -> int:
         )
     else:
         run_pip("install", "--editable", str(PARSER_ROOT))
+
+    if (CODE_INTEL_ROOT / "pyproject.toml").is_file():
+        run_pip("install", "--no-deps", "--editable", str(CODE_INTEL_ROOT))
 
     web_requirement = str(APP_ROOT) + ("[dev]" if args.dev else "")
     run_pip("install", "--editable", web_requirement)

@@ -692,18 +692,20 @@ def _extract_cpp_file(
     return file_node, symbols, file_edges, raw_calls
 
 
-def extract_code_graph(
-    repo_root: Path,
-    *,
-    source_id: str = "local-repo",
-    prefer_git: bool = True,
+def extract_code_graph_from_blobs(
+    source_rev: SourceRevision,
+    file_blobs: list[tuple[str, bytes]] | tuple[tuple[str, bytes], ...],
 ) -> CodeGraphSnapshot:
-    """Extract File, Symbol, Call, and Module graphs for a source repository."""
-    resolved_root = repo_root.expanduser().resolve(strict=True)
-    source_rev = resolve_source_revision(resolved_root, source_id=source_id, prefer_git=prefer_git)
-    safe_files = iter_safe_files(resolved_root, include_extensions=SUPPORTED_EXTENSIONS)
-
-    all_rel_paths = [rel for rel, _ in safe_files]
+    """Extract File, Symbol, Call, and Module graphs from revision-pinned in-memory blobs."""
+    normalized: list[tuple[str, bytes]] = sorted(
+        (
+            rel.replace("\\", "/").lstrip("./"),
+            raw,
+        )
+        for rel, raw in file_blobs
+        if Path(rel).suffix.lower() in SUPPORTED_EXTENSIONS
+    )
+    all_rel_paths = [rel for rel, _ in normalized]
     all_files_set = set(all_rel_paths)
     py_index = _build_python_module_index([rel for rel in all_rel_paths if rel.endswith(".py")])
 
@@ -712,14 +714,10 @@ def extract_code_graph(
     file_edges: list[FileEdge] = []
     pending_calls: list[tuple[str, str, str, int, dict[str, str]]] = []
 
-    for rel, path in safe_files:
-        try:
-            raw_bytes = path.read_bytes()
-            text = raw_bytes.decode("utf-8", errors="replace")
-        except OSError:
-            continue
+    for rel, raw_bytes in normalized:
+        text = raw_bytes.decode("utf-8", errors="replace")
         file_sha = sha256_bytes(raw_bytes)
-        ext = path.suffix.lower()
+        ext = Path(rel).suffix.lower()
         if ext == ".py":
             fnode, syms, fedges, rcalls = _extract_python_file(
                 rel, text, file_sha, source_rev, py_index, all_files_set
@@ -851,3 +849,22 @@ def extract_code_graph(
         call_edges=tuple(call_edges),
         module_edges=tuple(module_edges),
     )
+
+
+def extract_code_graph(
+    repo_root: Path,
+    *,
+    source_id: str = "local-repo",
+    prefer_git: bool = True,
+) -> CodeGraphSnapshot:
+    """Extract File, Symbol, Call, and Module graphs for a source repository."""
+    resolved_root = repo_root.expanduser().resolve(strict=True)
+    source_rev = resolve_source_revision(resolved_root, source_id=source_id, prefer_git=prefer_git)
+    safe_files = iter_safe_files(resolved_root, include_extensions=SUPPORTED_EXTENSIONS)
+    blobs: list[tuple[str, bytes]] = []
+    for rel, path in safe_files:
+        try:
+            blobs.append((rel, path.read_bytes()))
+        except OSError:
+            continue
+    return extract_code_graph_from_blobs(source_rev, blobs)

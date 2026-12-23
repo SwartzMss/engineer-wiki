@@ -30,6 +30,12 @@ from .acp_client import (
 from .acp_process import SessionPersistenceError
 from .process_supervisor import ProductionProcessSupervisor
 from .authorization import AuthorizationDenied, AuthorizationStore
+from .code_intel_service import (
+    CodeIntelBatch,
+    CodeIntelError,
+    MAX_CODE_INTEL_ROUNDS,
+    execute_code_intel_batch,
+)
 from .config import load_config
 from .deepquery_snapshot import (
     MAX_FILE_REQUESTS_PER_TURN,
@@ -69,7 +75,7 @@ from .snapshot_service import SnapshotError, SnapshotService
 
 logger = logging.getLogger(__name__)
 
-MAX_AGENT_TURNS = 16
+MAX_AGENT_TURNS = 22
 MAX_AGENT_FILE_BYTES = 4 * 1024 * 1024
 MAX_AGENT_TOTAL_BYTES = 32 * 1024 * 1024
 MAX_AGENT_FILES = 200
@@ -180,7 +186,7 @@ REVIEW_MANIFEST_FILE = ".review-manifest.json"
 PRODUCTION_REPAIR_PROMPT = (
     "上一轮最终回复的 JSON 格式无法解析。请只修复 JSON 语法和格式，不要再次修改任何 Wiki 文件、"
     "不要运行工具或 shell 命令、不要请求额外权限，也不要改变原意。"
-    "必须逐字保留上一条回复的意图及字段值（search / need_files / complete，包括 source_id、path、searches、files、summary、limitations）。"
+    "必须逐字保留上一条回复的意图及字段值（search / code_intel / need_files / complete，包括 source_id、path、searches、queries、files、summary、limitations）。"
     "最终只返回一个严格 JSON 对象，不使用代码围栏，不输出解释或其他文字。"
 )
 
@@ -293,6 +299,10 @@ def make_production_prompt(
         "Raw Source 不会挂载到当前工作目录。需要搜索时，最终只返回一个 JSON 对象："
         '{"status":"search","searches":[{"source_id":"...","query":"...","path_prefix":"","max_results":50}]}；'
         "其中 query 必须是非空字面搜索关键词（至少 1 个字符，不能传空字符串）。"
+        "需要按符号、调用链或模块概念导航代码时，可返回只读代码图谱查询 JSON："
+        '{"status":"code_intel","queries":[{"source_id":"...","op":"find_symbol|get_callers|get_callees|trace|impact|list_concepts",'
+        '"query":"...","symbol_id":"...","direction":"callees","changed_files":[],"max_depth":3,"limit":20}]}'
+        "（仅填写当前 op 所需字段；结果仅用于导航定位，编写 Evidence 前仍需 need_files 读取原文件）。"
         "需要读取文件时，最终只返回一个 JSON 对象："
         '{"status":"need_files","files":[{"source_id":"...","path":"..."}],"reason":"..."}。'
         "source_id 和 path 必须逐字来自已配置来源与搜索结果；不得猜测路径。"
@@ -344,9 +354,30 @@ def make_search_followup_prompt(
         "平台已在本轮固定 Raw Revision 上执行只读搜索。搜索结果仅用于定位，不是最终证据：\n"
         + json.dumps(results, ensure_ascii=False, separators=(",", ":"))
         + loaded_hint
-        + "\n请按需请求尚未读取的文件内容（need_files），或继续发起更精确搜索（search）；"
+        + "\n请按需请求尚未读取的文件内容（need_files），或继续发起更精确搜索（search）/ 代码图谱查询（code_intel）；"
         "若所需文件已读取完毕，请直接写入 Candidate Wiki 并返回 complete JSON。"
         "不得仅凭搜索片段编写已验证 Evidence；不要使用代码围栏或额外解释文字。"
+    )
+
+
+def make_code_intel_followup_prompt(
+    results: list[dict],
+    loaded_paths: set[tuple[str, str]] | None = None,
+) -> str:
+    loaded_hint = ""
+    if loaded_paths:
+        loaded_list = [{"source_id": sid, "path": p} for sid, p in sorted(loaded_paths)]
+        loaded_hint = (
+            "\n本轮已读取并提供的文件（严禁在 need_files 中重复请求）：\n"
+            + json.dumps(loaded_list, ensure_ascii=False, separators=(",", ":"))
+        )
+    return (
+        "平台已在本轮固定 Raw Revision 的代码图谱上执行只读符号/调用链查询。结果仅用于定位，不是最终证据：\n"
+        + json.dumps(results, ensure_ascii=False, separators=(",", ":"))
+        + loaded_hint
+        + "\n请按定位出的路径请求尚未读取的原文件内容（need_files），或继续发起 code_intel / search 查询；"
+        "若所需文件均已读取完毕，请直接写入 Candidate Wiki 并返回 complete JSON。"
+        "不得仅凭代码图谱片段编写已验证 Evidence；不要使用代码围栏或额外解释文字。"
     )
 
 
@@ -736,6 +767,7 @@ class ProductionWorker:
         loaded_paths: set[tuple[str, str]] = set()
         loaded_bytes = 0
         search_rounds = 0
+        code_intel_rounds = 0
         materialization_rounds = 0
 
         for _ in range(MAX_AGENT_TURNS):
@@ -766,6 +798,30 @@ class ProductionWorker:
                     f"{sum(len(item['matches']) for item in results)} 条定位结果。"
                 )
                 prompt = make_search_followup_prompt(results, loaded_paths=loaded_paths)
+                continue
+
+            if raw.get("status") == "code_intel":
+                if code_intel_rounds >= MAX_CODE_INTEL_ROUNDS:
+                    raise ProductionFailure("Raw Source 代码图谱查询轮数超过安全上限")
+                ci_batch = CodeIntelBatch.model_validate(raw)
+                if any(item.source_id not in job["raw_source_ids"] for item in ci_batch.queries):
+                    raise ProductionFailure("Agent 请求查询未授权的 Raw Source 代码图谱")
+                try:
+                    ci_results = execute_code_intel_batch(
+                        raw_catalog,
+                        self.store.database_path.parent,
+                        knowledge_base.knowledge_base_id,
+                        ci_batch,
+                        allowed_source_ids=set(job["raw_source_ids"]),
+                        checkpoint=checkpoint,
+                    )
+                except CodeIntelError as error:
+                    raise ProductionFailure(str(error)) from error
+                code_intel_rounds += 1
+                control.progress(
+                    f"已完成第 {code_intel_rounds} 轮代码图谱查询（{len(ci_results)} 项符号/调用链请求）。"
+                )
+                prompt = make_code_intel_followup_prompt(ci_results, loaded_paths=loaded_paths)
                 continue
 
             if raw.get("status") == "need_files":

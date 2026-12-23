@@ -4,7 +4,12 @@ Lightweight, SQLite-backed Code Graph, Concept Discovery, auditable Agentic
 DeepQuery investigation tools, and conservative change impact mapping.
 """
 
-from .analyzer import CodeGraphSnapshot, extract_code_graph
+from .analyzer import (
+    SUPPORTED_EXTENSIONS,
+    CodeGraphSnapshot,
+    extract_code_graph,
+    extract_code_graph_from_blobs,
+)
 from .concepts import discover_concepts
 from .impact import analyze_changed_files_impact, git_changed_files
 from .investigation import CodeInvestigationSession
@@ -32,6 +37,7 @@ __all__ = [
     "FileEdge",
     "FileNode",
     "ModuleEdge",
+    "SUPPORTED_EXTENSIONS",
     "SourceRevision",
     "SymbolNode",
     "ToolTraceEntry",
@@ -39,6 +45,7 @@ __all__ = [
     "compute_filesystem_revision",
     "discover_concepts",
     "extract_code_graph",
+    "extract_code_graph_from_blobs",
     "git_changed_files",
     "resolve_source_revision",
 ]
