@@ -395,3 +395,66 @@ export interface KnowledgeBaseInitResult {
   }>;
   unsupported_formats?: KnowledgeBaseInitUnsupportedFormat[];
 }
+
+export interface AgentRuntimeItem {
+  runtime_id: string;
+  display_name: string;
+  description: string;
+  protocol: string;
+  require_skills: boolean;
+  supports_write: boolean;
+  read_ready: boolean;
+  read_status: string;
+  write_ready: boolean;
+  write_status: string;
+}
+
+export interface AgentRuntimesResponse {
+  default_runtime: string;
+  runtimes: AgentRuntimeItem[];
+}
+
+export interface AdminUser {
+  user_id: string;
+  username: string;
+  display_name: string;
+  is_admin: boolean;
+  enabled: boolean;
+  created_at: string;
+  last_login_at: string | null;
+}
+
+export interface AdminKbAccessPrincipal {
+  user_id: string;
+  principal_id: string;
+  username: string;
+  display_name: string;
+  is_admin: boolean;
+  enabled: boolean;
+  roles: string[];
+  raw_sources: string[];
+  special_permissions: string[];
+}
+
+export interface AdminKbAccessMatrix {
+  knowledge_base_id: string;
+  configured_raw_sources: Array<{
+    id: string;
+    adapter: 'git' | 'filesystem';
+    ref: string | null;
+  }>;
+  available_roles: string[];
+  available_special_permissions: string[];
+  principals: AdminKbAccessPrincipal[];
+}
+
+export interface AdminAuditEvent {
+  event_id: string;
+  actor_principal_id: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  outcome: string;
+  reason: string | null;
+  created_at: string;
+}

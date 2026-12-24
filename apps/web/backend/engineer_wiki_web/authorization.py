@@ -349,3 +349,72 @@ class AuthorizationStore:
                 (max(1, min(limit, 500)),),
             ).fetchall()
         return [{**dict(row), "metadata": json.loads(row["metadata_json"])} for row in rows]
+
+    def list_kb_access(
+        self,
+        actor: Principal,
+        knowledge_base_id: str,
+        configured_raw_sources: list[dict],
+    ) -> dict:
+        """Return safe per-user RBAC, raw.read, and special permission matrix for one KB."""
+        self._require_manage(actor, knowledge_base_id)
+        allowed_source_ids = {item["id"] for item in configured_raw_sources}
+        with self.run_store._connection() as connection:
+            users = connection.execute(
+                """SELECT user_id,username,display_name,is_admin,enabled
+                   FROM users ORDER BY created_at ASC,username_key ASC"""
+            ).fetchall()
+            role_rows = connection.execute(
+                """SELECT principal_id,role FROM principal_kb_roles
+                   WHERE knowledge_base_id=? ORDER BY role""",
+                (knowledge_base_id,),
+            ).fetchall()
+            raw_rows = connection.execute(
+                """SELECT principal_id,raw_source_id FROM raw_source_grants
+                   WHERE knowledge_base_id=? AND permission='raw.read' AND revoked_at IS NULL
+                   ORDER BY raw_source_id""",
+                (knowledge_base_id,),
+            ).fetchall()
+            special_rows = connection.execute(
+                """SELECT principal_id,permission FROM principal_permissions
+                   WHERE knowledge_base_id=? AND revoked_at IS NULL
+                   ORDER BY permission""",
+                (knowledge_base_id,),
+            ).fetchall()
+
+        roles_by_principal: dict[str, list[str]] = {}
+        for row in role_rows:
+            roles_by_principal.setdefault(row["principal_id"], []).append(row["role"])
+
+        raw_by_principal: dict[str, list[str]] = {}
+        for row in raw_rows:
+            if row["raw_source_id"] in allowed_source_ids:
+                raw_by_principal.setdefault(row["principal_id"], []).append(row["raw_source_id"])
+
+        special_by_principal: dict[str, list[str]] = {}
+        for row in special_rows:
+            special_by_principal.setdefault(row["principal_id"], []).append(row["permission"])
+
+        principals = []
+        for user in users:
+            user_id = str(user["user_id"])
+            principal_id = f"principal_{user_id.removeprefix('user_')}"
+            principals.append({
+                "user_id": user_id,
+                "principal_id": principal_id,
+                "username": str(user["username"]),
+                "display_name": str(user["display_name"]),
+                "is_admin": bool(user["is_admin"]),
+                "enabled": bool(user["enabled"]),
+                "roles": roles_by_principal.get(principal_id, []),
+                "raw_sources": raw_by_principal.get(principal_id, []),
+                "special_permissions": special_by_principal.get(principal_id, []),
+            })
+
+        return {
+            "knowledge_base_id": knowledge_base_id,
+            "configured_raw_sources": configured_raw_sources,
+            "available_roles": sorted(self.ROLES),
+            "available_special_permissions": sorted(self.SPECIAL_PERMISSIONS),
+            "principals": principals,
+        }

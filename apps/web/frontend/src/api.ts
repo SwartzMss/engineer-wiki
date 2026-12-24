@@ -1,4 +1,8 @@
 import type {
+  AdminAuditEvent,
+  AdminKbAccessMatrix,
+  AdminUser,
+  AgentRuntimesResponse,
   GraphRequest,
   GraphResponse,
   KnowledgeBaseCatalog,
@@ -1005,4 +1009,170 @@ export async function initializeKnowledgeBase(
   );
   if (!response.ok) throw await readApiError(response);
   return await response.json() as KnowledgeBaseInitResult;
+}
+
+export async function fetchAgentRuntimes(signal?: AbortSignal): Promise<AgentRuntimesResponse> {
+  const response = await sessionFetch('/api/v1/runtimes', { signal, cache: 'no-store' });
+  if (!response.ok) throw await readApiError(response);
+  return await response.json() as AgentRuntimesResponse;
+}
+
+export async function fetchAdminUsers(signal?: AbortSignal): Promise<AdminUser[]> {
+  const response = await sessionFetch('/api/v1/admin/users', { signal, cache: 'no-store' });
+  if (!response.ok) throw await readApiError(response);
+  return ((await response.json()) as { users: AdminUser[] }).users;
+}
+
+export async function createAdminUser(payload: {
+  username: string;
+  password: string;
+  display_name?: string;
+  is_admin?: boolean;
+  reason: string;
+}): Promise<AdminUser> {
+  const response = await sessionFetch('/api/v1/admin/users', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw await readApiError(response);
+  return ((await response.json()) as { user: AdminUser }).user;
+}
+
+export async function setAdminUserEnabled(
+  userId: string,
+  enabled: boolean,
+  reason: string,
+): Promise<AdminUser> {
+  const response = await sessionFetch('/api/v1/admin/users/' + encodeURIComponent(userId), {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled, reason }),
+  });
+  if (!response.ok) throw await readApiError(response);
+  return ((await response.json()) as { user: AdminUser }).user;
+}
+
+export async function fetchAdminKbAccess(
+  knowledgeBaseId: string,
+  signal?: AbortSignal,
+): Promise<AdminKbAccessMatrix> {
+  const response = await sessionFetch(
+    '/api/v1/admin/knowledge-bases/' + encodeURIComponent(knowledgeBaseId) + '/access',
+    { signal, cache: 'no-store' },
+  );
+  if (!response.ok) throw await readApiError(response);
+  return await response.json() as AdminKbAccessMatrix;
+}
+
+export async function assignAdminKbRole(
+  knowledgeBaseId: string,
+  userId: string,
+  role: string,
+  reason: string,
+): Promise<void> {
+  const response = await sessionFetch(
+    '/api/v1/admin/knowledge-bases/' + encodeURIComponent(knowledgeBaseId)
+      + '/principals/' + encodeURIComponent(userId) + '/roles',
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role, reason }),
+    },
+  );
+  if (!response.ok) throw await readApiError(response);
+}
+
+export async function revokeAdminKbRole(
+  knowledgeBaseId: string,
+  userId: string,
+  role: string,
+): Promise<void> {
+  const response = await sessionFetch(
+    '/api/v1/admin/knowledge-bases/' + encodeURIComponent(knowledgeBaseId)
+      + '/principals/' + encodeURIComponent(userId) + '/roles/' + encodeURIComponent(role),
+    { method: 'DELETE' },
+  );
+  if (!response.ok) throw await readApiError(response);
+}
+
+export async function grantAdminRawRead(
+  knowledgeBaseId: string,
+  userId: string,
+  rawSourceId: string,
+  reason: string,
+): Promise<void> {
+  const response = await sessionFetch(
+    '/api/v1/admin/knowledge-bases/' + encodeURIComponent(knowledgeBaseId)
+      + '/principals/' + encodeURIComponent(userId)
+      + '/raw-sources/' + encodeURIComponent(rawSourceId),
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    },
+  );
+  if (!response.ok) throw await readApiError(response);
+}
+
+export async function revokeAdminRawRead(
+  knowledgeBaseId: string,
+  userId: string,
+  rawSourceId: string,
+  reason: string,
+): Promise<void> {
+  const response = await sessionFetch(
+    '/api/v1/admin/knowledge-bases/' + encodeURIComponent(knowledgeBaseId)
+      + '/principals/' + encodeURIComponent(userId)
+      + '/raw-sources/' + encodeURIComponent(rawSourceId)
+      + '?reason=' + encodeURIComponent(reason),
+    { method: 'DELETE' },
+  );
+  if (!response.ok) throw await readApiError(response);
+}
+
+export async function grantAdminSpecialPermission(
+  knowledgeBaseId: string,
+  userId: string,
+  permission: string,
+  reason: string,
+): Promise<void> {
+  const response = await sessionFetch(
+    '/api/v1/admin/knowledge-bases/' + encodeURIComponent(knowledgeBaseId)
+      + '/principals/' + encodeURIComponent(userId) + '/permissions',
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ permission, reason }),
+    },
+  );
+  if (!response.ok) throw await readApiError(response);
+}
+
+export async function revokeAdminSpecialPermission(
+  knowledgeBaseId: string,
+  userId: string,
+  permission: string,
+  reason: string,
+): Promise<void> {
+  const response = await sessionFetch(
+    '/api/v1/admin/knowledge-bases/' + encodeURIComponent(knowledgeBaseId)
+      + '/principals/' + encodeURIComponent(userId)
+      + '/permissions/' + encodeURIComponent(permission)
+      + '?reason=' + encodeURIComponent(reason),
+    { method: 'DELETE' },
+  );
+  if (!response.ok) throw await readApiError(response);
+}
+
+export async function fetchAdminAuditEvents(
+  limit = 25,
+  signal?: AbortSignal,
+): Promise<AdminAuditEvent[]> {
+  const response = await sessionFetch(
+    '/api/v1/admin/audit-events?limit=' + encodeURIComponent(String(limit)),
+    { signal, cache: 'no-store' },
+  );
+  if (!response.ok) throw await readApiError(response);
+  return ((await response.json()) as { events: AdminAuditEvent[] }).events;
 }

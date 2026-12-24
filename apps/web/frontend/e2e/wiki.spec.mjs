@@ -11,6 +11,7 @@ async function fixture(page, {
   auditTrace = false,
   richImpact = false,
   unimported = false,
+  admin = false,
 } = {}) {
   const candidateId = 'candidate_' + '1'.repeat(32);
   const approvalId = 'approval_' + '2'.repeat(32);
@@ -87,8 +88,24 @@ async function fixture(page, {
     snapshot: original, chats: [], runs: [], deepRuns: [], deepEvents: [],
     reads: [], retiredViewRequests: [], online: true, deepqueryReady: true,
     authenticated,
+    admin,
     initialized: !unimported,
     initRequest: null,
+    adminUsers: [
+      {
+        user_id: 'user_' + 'a'.repeat(32),
+        username: 'wiki.admin',
+        display_name: 'Wiki Admin',
+        is_admin: true,
+        enabled: true,
+        created_at: '2026-12-15T00:00:00Z',
+        last_login_at: '2026-12-24T00:00:00Z',
+      },
+    ],
+    adminRoles: ['reader'],
+    adminRawGrants: [],
+    adminSpecialPermissions: [],
+    adminAuditEvents: [],
     reviewCandidates: [candidate],
     reviewDetail,
     releaseHead,
@@ -140,13 +157,13 @@ async function fixture(page, {
     const send = json => route.fulfill({ json });
     const base = '/api/v1/knowledge-bases/demo';
     if (path === '/api/v1/auth/session') return send(state.authenticated
-      ? { authenticated: true, user: { user_id: 'user-test', username: 'wiki.reader',
-          display_name: 'Wiki Reader', is_admin: false, enabled: true }, csrf_token: 'test-csrf' }
+      ? { authenticated: true, user: { user_id: 'user_' + 'a'.repeat(32), username: state.admin ? 'wiki.admin' : 'wiki.reader',
+          display_name: state.admin ? 'Wiki Admin' : 'Wiki Reader', is_admin: state.admin, enabled: true }, csrf_token: 'test-csrf' }
       : { authenticated: false });
     if (path === '/api/v1/auth/login' && method === 'POST') {
       state.authenticated = true;
-      return send({ authenticated: true, user: { user_id: 'user-test', username: 'wiki.reader',
-        display_name: 'Wiki Reader', is_admin: false, enabled: true }, csrf_token: 'test-csrf' });
+      return send({ authenticated: true, user: { user_id: 'user_' + 'a'.repeat(32), username: state.admin ? 'wiki.admin' : 'wiki.reader',
+        display_name: state.admin ? 'Wiki Admin' : 'Wiki Reader', is_admin: state.admin, enabled: true }, csrf_token: 'test-csrf' });
     }
     if (path === '/api/v1/auth/logout' && method === 'POST') {
       state.authenticated = false;
@@ -482,6 +499,76 @@ async function fixture(page, {
       state.reviewDetail.candidate.status = 'published';
       state.reviewCandidates[0].status = 'published';
       return send({ release, head: state.releaseHead, created: true });
+    }
+    if (path === '/api/v1/runtimes' && method === 'GET') {
+      return send({
+        default_runtime: 'trae-acp',
+        runtimes: [
+          {
+            runtime_id: 'trae-acp', display_name: 'TRAE CLI (ACP)', description: 'Default TRAE runtime',
+            protocol: 'acp-v1', require_skills: true, supports_write: true,
+            read_ready: true, read_status: 'available', write_ready: true, write_status: 'available',
+          },
+          {
+            runtime_id: 'custom-acp', display_name: 'Custom ACP Command', description: 'Custom runtime',
+            protocol: 'acp-v1', require_skills: false, supports_write: true,
+            read_ready: false, read_status: 'not_configured', write_ready: false, write_status: 'not_configured',
+          },
+        ],
+      });
+    }
+    if (path === '/api/v1/admin/users' && method === 'GET') {
+      return send({ users: state.adminUsers });
+    }
+    if (path === '/api/v1/admin/users' && method === 'POST') {
+      const body = route.request().postDataJSON();
+      const created = {
+        user_id: 'user_' + 'b'.repeat(32),
+        username: body.username,
+        display_name: body.display_name || body.username,
+        is_admin: Boolean(body.is_admin),
+        enabled: true,
+        created_at: '2026-12-24T10:00:00Z',
+        last_login_at: null,
+      };
+      state.adminUsers.push(created);
+      state.adminAuditEvents.unshift({
+        event_id: 'audit_user_create', actor_principal_id: 'principal_' + 'a'.repeat(32),
+        action: 'user.create', target_type: 'user', target_id: created.user_id,
+        outcome: 'changed', reason: body.reason, created_at: '2026-12-24T10:00:00Z',
+      });
+      return route.fulfill({ status: 201, json: { user: created } });
+    }
+    if (path === '/api/v1/admin/audit-events' && method === 'GET') {
+      return send({ events: state.adminAuditEvents });
+    }
+    if (path === '/api/v1/admin/knowledge-bases/demo/access' && method === 'GET') {
+      return send({
+        knowledge_base_id: kb,
+        configured_raw_sources: [{ id: 'code-repo', adapter: 'git', ref: 'main' }],
+        available_roles: ['admin', 'producer', 'publisher', 'reader', 'reviewer'],
+        available_special_permissions: ['kb.declassify', 'kb.dependency.reduce'],
+        principals: state.adminUsers.map(u => ({
+          user_id: u.user_id,
+          principal_id: 'principal_' + u.user_id.replace(/^user_/, ''),
+          username: u.username,
+          display_name: u.display_name,
+          is_admin: u.is_admin,
+          enabled: u.enabled,
+          roles: u.username === 'wiki.admin' ? state.adminRoles : [],
+          raw_sources: u.username === 'wiki.admin' ? state.adminRawGrants : [],
+          special_permissions: u.username === 'wiki.admin' ? state.adminSpecialPermissions : [],
+        })),
+      });
+    }
+    if (path.startsWith('/api/v1/admin/knowledge-bases/demo/principals/') && path.endsWith('/raw-sources/code-repo') && method === 'PUT') {
+      if (!state.adminRawGrants.includes('code-repo')) state.adminRawGrants.push('code-repo');
+      state.adminAuditEvents.unshift({
+        event_id: 'audit_raw_grant', actor_principal_id: 'principal_' + 'a'.repeat(32),
+        action: 'raw.grant', target_type: 'raw_source', target_id: 'demo/code-repo',
+        outcome: 'changed', reason: route.request().postDataJSON().reason, created_at: '2026-12-24T10:01:00Z',
+      });
+      return send({ granted: true, knowledge_base_id: kb, raw_source_id: 'code-repo', permission: 'raw.read' });
     }
     if (path === '/api/v1/admin/knowledge-bases/demo/init-preview' && method === 'GET') {
       return send({
@@ -1169,4 +1256,24 @@ test('Cold-start Web Init wizard previews sources and initializes unimported KB'
 
   await page.getByRole('button', { name: '进入知识阅读' }).click();
   await expect(page.getByRole('combobox', { name: '对话模式' })).toBeVisible();
+});
+
+test('System admin console manages raw.read grants, users, and runtime status', async ({ page }) => {
+  const state = await fixture(page, { admin: true });
+  await page.goto('/?tab=admin');
+  await expect(page.getByRole('heading', { name: '系统管理与权限' })).toBeVisible();
+  await expect(page.locator('.admin-console')).toContainText('TRAE CLI (ACP)');
+
+  const rawGrantBtn = page.getByRole('button', { name: 'code-repo (git)' });
+  await expect(rawGrantBtn).toHaveAttribute('aria-pressed', 'false');
+  await rawGrantBtn.click();
+  await expect(rawGrantBtn).toHaveAttribute('aria-pressed', 'true');
+  expect(state.adminRawGrants).toContain('code-repo');
+
+  await page.getByLabel('用户名').fill('alice.dev');
+  await page.getByLabel('显示名称（可选）').fill('Alice Dev');
+  await page.getByLabel('初始密码（≥12 位）').fill('correct horse battery staple');
+  await page.getByRole('button', { name: '创建账号' }).click();
+  await expect(page.locator('.admin-console')).toContainText('@alice.dev');
+  await expect(page.locator('.admin-audit-table')).toContainText('user.create');
 });
