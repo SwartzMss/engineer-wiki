@@ -201,7 +201,96 @@ async function fixture(page, { authenticated = true, auditTrace = false } = {}) 
     if (path === base + '/candidates') return send({
       knowledge_base_id: kb, candidates: state.reviewCandidates,
     });
-    if (path === base + '/raw-impact') return send({
+    if (path === base + '/raw-impact') {
+      if (options.richImpact) {
+        return send({
+          knowledge_base_id: kb,
+          snapshot_id: original,
+          release_sequence: 1,
+          checked_at: '2026-12-24T01:00:00Z',
+          status: 'changes_detected',
+          summary: {
+            source_count: 1, changed_source_count: 1, unknown_source_count: 0,
+            affected_page_count: 2, transitive_affected_page_count: 1,
+            unknown_page_count: 0, unaffected_reference_count: 0,
+            line_drift_warning_count: 1, orphan_page_count: 1,
+            needs_revision_bump_page_count: 1, code_intel_enabled: true,
+          },
+          sources: [{
+            source_id: 'source-a', adapter: 'git', previous_revisions: ['a'.repeat(40)],
+            current_revision: 'b'.repeat(40), status: 'changed', changed_file_count: 2,
+            affected_reference_count: 2, transitive_affected_reference_count: 1, unknown_reference_count: 0,
+            code_intel: {
+              status: 'analyzed',
+              directly_affected_symbol_count: 2,
+              propagated_caller_count: 1,
+              propagated_file_count: 1,
+              affected_concepts: [{ concept_id: 'concept:boot', name: 'Startup Core', status: 'verified', matched_files: ['src/entry.py'] }],
+              unindexed_or_unknown_files: ['config/settings.yaml'],
+            },
+            message: '存在直接变更的 Evidence 文件及通过代码调用图传播命中的间接关联 Evidence。',
+          }],
+          pages: [
+            {
+              path: 'index.md', title: '演示总览', classification: 'raw_derived',
+              status: 'affected', freshness: 'stale_direct',
+              affected_reference_count: 1, direct_affected_reference_count: 1,
+              transitive_affected_reference_count: 0, unknown_reference_count: 0,
+              references: [{
+                page_path: 'index.md', source_id: 'source-a', previous_revision: 'a'.repeat(40),
+                current_revision: 'b'.repeat(40), locator: 'git.line_range(src/boot.py#L1-L2)',
+                raw_path: 'src/boot.py', footnote_id: 'boot',
+                statement_excerpt: '调用 `compute_timeout()` 初始化启动。',
+                status: 'affected', impact_kind: 'direct', propagation_paths: [],
+                line_drift: {
+                  status: 'drifted', cited_line_start: 1, cited_line_end: 2, current_total_lines: 20,
+                  checked_symbols: ['compute_timeout'], missing_symbols: ['compute_timeout'],
+                  suggested_line: 17, line_delta: 16, cited_slice_changed: true,
+                  message: '符号 compute_timeout 已从 L1-L2 漂移至第 17 行（偏移 +16 行），建议核对 Locator。',
+                },
+                reason: 'Evidence 引用的 Raw 文件在新 Revision 中发生变化。',
+              }],
+            },
+            {
+              path: 'arch/entry.md', title: '启动入口', classification: 'raw_derived',
+              status: 'affected', freshness: 'stale_transitive',
+              affected_reference_count: 1, direct_affected_reference_count: 0,
+              transitive_affected_reference_count: 1, unknown_reference_count: 0,
+              references: [{
+                page_path: 'arch/entry.md', source_id: 'source-a', previous_revision: 'a'.repeat(40),
+                current_revision: 'b'.repeat(40), locator: 'git.line_range(src/entry.py#L1-L4)',
+                raw_path: 'src/entry.py', footnote_id: 'entry',
+                statement_excerpt: '入口编排调用下游超时计算。',
+                status: 'affected', impact_kind: 'transitive_code_intel',
+                propagation_paths: [{
+                  kind: 'caller', symbol_id: 'src/entry.py::entry_boot', name: 'entry_boot',
+                  distance: 1, call_site_locator: 'git.line_range(src/entry.py#L4-L4)',
+                }],
+                line_drift: { status: 'aligned' },
+                reason: '直接引用的 Raw 文件内容未变，但代码调用图传播显示其调用或导入了本次变更的符号/文件（间接影响）。',
+              }],
+            },
+          ],
+          diagnostics: {
+            freshness_counts: {
+              fresh: 0, needs_revision_bump: 1, stale_direct: 1,
+              stale_transitive: 1, unknown: 0, untracked: 1,
+            },
+            line_drift_warnings: [{
+              page_path: 'index.md', page_title: '演示总览', source_id: 'source-a',
+              locator: 'git.line_range(src/boot.py#L1-L2)', status: 'drifted',
+              missing_symbols: ['compute_timeout'], suggested_line: 17, line_delta: 16,
+              message: '符号 compute_timeout 已从 L1-L2 漂移至第 17 行（偏移 +16 行），建议核对 Locator。',
+            }],
+            orphan_pages: [{
+              path: 'orphan/stray.md', title: '未入索引页',
+              reason: '未从入口页 index.md 通过相对链接可达（孤儿页面）。',
+            }],
+          },
+          limitations: ['Git 以文件级 Blob SHA 比较。'],
+        });
+      }
+      return send({
       knowledge_base_id: kb,
       snapshot_id: original,
       release_sequence: 1,
@@ -241,7 +330,8 @@ async function fixture(page, { authenticated = true, auditTrace = false } = {}) 
         },
       ],
       limitations: ['Git 以文件级 Blob SHA 比较。'],
-    });
+      });
+    }
     if (path === base + '/releases') return send({
       knowledge_base_id: kb, head: state.releaseHead, releases: state.releases,
     });
@@ -563,6 +653,34 @@ test('Raw Revision impact analysis submits only selected pages as a new Update J
   expect(state.productionJobRequest.expected_raw_revisions).toEqual({ 'source-a': 'b'.repeat(40) });
   expect(state.productionJobRequest.request.goal).toContain('Raw Revision 影响分析');
   await expect(page.getByText(/Update Job · job_/)).toBeVisible();
+});
+
+test('Raw Revision impact visualizes transitive code-intel propagation, line drift, filters, and staleness diagnostics', async ({ page }) => {
+  await fixture(page, { richImpact: true });
+  await page.goto('/?kb=demo&tab=impact');
+
+  await expect(page.locator('.raw-impact-code-intel')).toContainText('代码图谱已分析');
+  await expect(page.locator('.raw-impact-code-intel')).toContainText('Startup Core');
+  await expect(page.locator('.raw-impact-code-intel')).toContainText('config/settings.yaml');
+
+  const transitivePage = page.locator('.raw-impact-page').filter({ hasText: '启动入口' });
+  await expect(transitivePage).toContainText('调用链间接影响');
+  await expect(transitivePage.locator('.raw-impact-propagation')).toContainText('调用方 entry_boot · 1 跳');
+
+  const directPage = page.locator('.raw-impact-page').filter({ hasText: '演示总览' });
+  await expect(directPage).toContainText('符号行号漂移 (+16行)');
+
+  await page.getByRole('tab', { name: /调用链间接影响/ }).click();
+  await expect(page.locator('.raw-impact-page')).toHaveCount(1);
+  await expect(page.locator('.raw-impact-page')).toContainText('启动入口');
+
+  await page.getByRole('tab', { name: /行号漂移/ }).click();
+  await expect(page.locator('.raw-impact-page')).toHaveCount(1);
+  await expect(page.locator('.raw-impact-page')).toContainText('演示总览');
+
+  await expect(page.locator('.raw-impact-diagnostics')).toContainText('Wiki 新鲜度与 Staleness 诊断');
+  await expect(page.locator('.raw-impact-diagnostics')).toContainText('未入索引孤儿页面');
+  await expect(page.locator('.raw-impact-diagnostics')).toContainText('orphan/stray.md');
 });
 
 test('Review Center resubmits a fresh Update Candidate after request changes', async ({ page }) => {

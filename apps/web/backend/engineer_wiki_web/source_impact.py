@@ -12,18 +12,30 @@ from .code_intel_service import (
     analyze_source_code_intel_impact,
     code_intel_available,
 )
-from .deepquery_snapshot import build_raw_catalog, cleanup_raw_snapshot
+from .deepquery_snapshot import (
+    RawSnapshotError,
+    _read_catalogued_source_bytes,
+    build_raw_catalog,
+    cleanup_raw_snapshot,
+)
 from .models import KnowledgeBase
 from .production_verification import _parse_locator
 from .publication_service import PublicationService
 from .run_store import RunStore
 from .snapshot_service import SnapshotError, SnapshotService
+from .wiki_diagnostics import (
+    classify_page_freshness,
+    evaluate_line_drift,
+    find_orphan_wiki_pages,
+)
 
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _GIT_REVISION = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 _MAX_MARKDOWN_BYTES = 1024 * 1024
+_MAX_LINE_DRIFT_FILE_BYTES = 2 * 1024 * 1024
 _MAX_HISTORICAL_REVISION_CATALOGS_PER_SOURCE = 20
+_DRIFT_WARNING_STATUSES = frozenset({"out_of_bounds", "drifted", "symbol_missing", "shifted"})
 
 
 class SourceImpactError(RuntimeError):
@@ -161,6 +173,31 @@ def _file_digest(entry: Any, adapter: str) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _read_catalogued_lines(
+    source_catalog: Any,
+    raw_path: str,
+    cache: dict[tuple[int, str], list[str] | None],
+) -> list[str] | None:
+    """Safely read UTF-8 source lines from a pinned RawSourceCatalog with per-run memoization."""
+    key = (id(source_catalog), raw_path)
+    if key in cache:
+        return cache[key]
+    entry = source_catalog.files.get(raw_path)
+    if entry is None or entry.size > _MAX_LINE_DRIFT_FILE_BYTES:
+        cache[key] = None
+        return None
+    try:
+        raw_bytes, _ = _read_catalogued_source_bytes(source_catalog, raw_path, entry, None)
+        if b"\x00" in raw_bytes[:4096]:
+            cache[key] = None
+            return None
+        lines = raw_bytes.decode("utf-8", errors="replace").splitlines()
+    except (RawSnapshotError, OSError, ValueError):
+        lines = None
+    cache[key] = lines
+    return lines
+
+
 def _revision_records(dependency: dict) -> dict[str, set[str]]:
     result: dict[str, set[str]] = {}
     for item in dependency.get("revision_set", []):
@@ -209,6 +246,21 @@ def analyze_raw_revision_impact(
         raise SourceImpactError("Published Dependency Manifest 结构无效。", "DEPENDENCY_MANIFEST_INVALID", 503)
 
     if not raw_source_ids:
+        snapshot_service = SnapshotService(run_store, workspace_root)
+        wiki_relative = snapshot_service.wiki_relative_path(
+            knowledge_base.knowledge_base_id, head["current_snapshot_id"]
+        )
+        wiki_root = workspace_root / Path(wiki_relative)
+        no_raw_titles: dict[str, str] = {}
+        for item in path_dependencies:
+            if not isinstance(item, dict):
+                continue
+            rel_val = item.get("path")
+            if isinstance(rel_val, str) and rel_val.lower().endswith(".md"):
+                rel = _safe_wiki_path(rel_val).as_posix()
+                page_file = wiki_root.joinpath(*PurePosixPath(rel).parts)
+                no_raw_titles[rel] = _title(page_file, rel)
+        orphan_pages = find_orphan_wiki_pages(wiki_root, no_raw_titles)
         return {
             "knowledge_base_id": knowledge_base.knowledge_base_id,
             "snapshot_id": head["current_snapshot_id"],
@@ -219,10 +271,25 @@ def analyze_raw_revision_impact(
                 "source_count": 0, "changed_source_count": 0, "unknown_source_count": 0,
                 "affected_page_count": 0, "transitive_affected_page_count": 0,
                 "unknown_page_count": 0, "unaffected_reference_count": 0,
+                "line_drift_warning_count": 0,
+                "orphan_page_count": len(orphan_pages),
+                "needs_revision_bump_page_count": 0,
                 "code_intel_enabled": code_intel_available(),
             },
             "sources": [],
             "pages": [],
+            "diagnostics": {
+                "freshness_counts": {
+                    "fresh": 0,
+                    "needs_revision_bump": 0,
+                    "stale_direct": 0,
+                    "stale_transitive": 0,
+                    "unknown": 0,
+                    "untracked": len(no_raw_titles),
+                },
+                "line_drift_warnings": [],
+                "orphan_pages": orphan_pages,
+            },
             "limitations": ["当前正式 Wiki 没有声明 Raw Source 依赖。"],
         }
 
@@ -281,6 +348,7 @@ def analyze_raw_revision_impact(
                 locator_info = _parse_locator(locator)
                 raw_path = locator_info["path"]
             except (TypeError, ValueError, KeyError):
+                locator_info = None
                 raw_path = None
             fields = metadata.get((source_id, revision_id, locator), {})
             key = (relative, source_id, revision_id, locator)
@@ -292,6 +360,7 @@ def analyze_raw_revision_impact(
                 "current_revision": None,
                 "locator": locator,
                 "raw_path": raw_path,
+                "_locator_info": locator_info,
                 "footnote_id": context.get("footnote_id"),
                 "statement_excerpt": (
                     _statement_paragraph(page_file, context.get("footnote_id"))
@@ -301,6 +370,7 @@ def analyze_raw_revision_impact(
                 "status": "unknown",
                 "impact_kind": "unknown",
                 "propagation_paths": [],
+                "line_drift": None,
                 "reason": "尚未完成来源版本比较。",
             }
             references_by_source[source_id].append(record)
@@ -323,6 +393,7 @@ def analyze_raw_revision_impact(
                     "status": "unknown",
                     "impact_kind": "unknown",
                     "propagation_paths": [],
+                    "line_drift": None,
                     "reason": "页面声明依赖该 Raw Source，但没有可定位的 Evidence Revision / Locator。",
                 }
                 references_by_source[source_id].append(record)
@@ -330,6 +401,7 @@ def analyze_raw_revision_impact(
 
     revision_records = _revision_records(dependency)
     source_results: list[dict] = []
+    line_cache: dict[tuple[int, str], list[str] | None] = {}
     temporary = tempfile.TemporaryDirectory(prefix="engineer-wiki-source-impact-")
     temporary_root = Path(temporary.name)
     catalog_roots: list[Path] = []
@@ -500,6 +572,35 @@ def analyze_raw_revision_impact(
                         record["impact_kind"] = "none"
                         record["reason"] = "Raw Source Revision 已变化，但 Evidence 引用文件的 SHA-256 保持不变。"
 
+            # Line-drift & citation bounds diagnostics on pinned current source lines.
+            for record in source_references:
+                locator_info = record.get("_locator_info")
+                raw_path = record.get("raw_path")
+                if (
+                    not isinstance(locator_info, dict)
+                    or locator_info.get("kind") != "line_range"
+                    or not isinstance(raw_path, str)
+                    or not raw_path
+                    or raw_path not in current_source.files
+                ):
+                    continue
+                current_lines = _read_catalogued_lines(current_source, raw_path, line_cache)
+                if current_lines is None:
+                    continue
+                old_lines: list[str] | None = None
+                if source.adapter == "git":
+                    hist = revision_catalogs.get(record.get("previous_revision"))
+                    if hist not in (None, False, "limit") and raw_path in hist.files:
+                        old_lines = _read_catalogued_lines(hist, raw_path, line_cache)
+                record["line_drift"] = evaluate_line_drift(
+                    current_lines,
+                    line_start=int(locator_info["line_start"]),
+                    line_end=int(locator_info["line_end"]),
+                    statement_excerpt=record.get("statement_excerpt"),
+                    old_lines=old_lines,
+                    excluded_tokens={source_id, knowledge_base.knowledge_base_id},
+                )
+
             # Optional Code Intelligence call-graph propagation for Git sources with changed files.
             if source.adapter == "git" and changed_paths:
                 try:
@@ -636,8 +737,44 @@ def analyze_raw_revision_impact(
                     "status": "unknown",
                     "impact_kind": "unknown",
                     "propagation_paths": [],
+                    "line_drift": None,
                     "reason": "页面依赖分类未知；存在 Raw Source Revision 变化，无法判断该页面是否受影响。",
                 })
+
+    # Strip internal helper keys and collect freshness + line-drift + orphan diagnostics.
+    freshness_counts: dict[str, int] = {
+        "fresh": 0,
+        "needs_revision_bump": 0,
+        "stale_direct": 0,
+        "stale_transitive": 0,
+        "unknown": 0,
+        "untracked": 0,
+    }
+    line_drift_warnings: list[dict[str, Any]] = []
+    all_page_titles: dict[str, str] = {}
+
+    for page in sources_by_page.values():
+        all_page_titles[page["path"]] = page["title"]
+        for ref in page["references"]:
+            ref.pop("_locator_info", None)
+            drift = ref.get("line_drift")
+            if isinstance(drift, dict) and drift.get("status") in _DRIFT_WARNING_STATUSES:
+                line_drift_warnings.append({
+                    "page_path": page["path"],
+                    "page_title": page["title"],
+                    "source_id": ref.get("source_id"),
+                    "locator": ref.get("locator"),
+                    "status": drift["status"],
+                    "missing_symbols": drift.get("missing_symbols", []),
+                    "suggested_line": drift.get("suggested_line"),
+                    "line_delta": drift.get("line_delta"),
+                    "message": drift.get("message"),
+                })
+        freshness = classify_page_freshness(page)
+        page["freshness"] = freshness
+        freshness_counts[freshness] = freshness_counts.get(freshness, 0) + 1
+
+    orphan_pages = find_orphan_wiki_pages(wiki_root, all_page_titles)
 
     impacted_pages: list[dict] = []
     unaffected_reference_count = 0
@@ -694,6 +831,7 @@ def analyze_raw_revision_impact(
         "影响分析只根据已记录的 Evidence Source / Revision / Locator 建立映射，不推断未声明的语义依赖。",
         "Git 以文件级 Blob SHA 比较；文件发生变化即标记引用受影响，不声称已证明具体行或段落的语义变化。",
         "Git 来源的代码调用图传播仅覆盖静态可解析的 Python / TypeScript / JavaScript / C / C++ 符号与导入关系；未入图谱的文件或动态分发保留在 code_intel.unindexed_or_unknown_files，不声称无间接影响。",
+        "行号漂移诊断仅针对文本行范围 Locator 与陈述中的代码标识符做启发式定位提示，不替代人工语义审核，也不将受影响或未知引用降级为未受影响。",
         "Filesystem 不保存历史文件内容；Revision 变化后仅能用 Evidence 的 file_sha256 比较，缺少摘要时标记未知，也不执行跨文件调用链传播。",
         "当前 Revision 取自本地已配置的 Raw Source；分析不会自动 fetch 远程 Git 更新。",
         f"每个 Git Raw Source 最多重开 {_MAX_HISTORICAL_REVISION_CATALOGS_PER_SOURCE} 个历史 Revision；超出部分标记为未知。",
@@ -712,9 +850,17 @@ def analyze_raw_revision_impact(
             "transitive_affected_page_count": transitive_affected_page_count,
             "unknown_page_count": unknown_page_count,
             "unaffected_reference_count": unaffected_reference_count,
+            "line_drift_warning_count": len(line_drift_warnings),
+            "orphan_page_count": len(orphan_pages),
+            "needs_revision_bump_page_count": freshness_counts["needs_revision_bump"],
             "code_intel_enabled": code_intel_available(),
         },
         "sources": source_results,
         "pages": impacted_pages,
+        "diagnostics": {
+            "freshness_counts": freshness_counts,
+            "line_drift_warnings": line_drift_warnings,
+            "orphan_pages": orphan_pages,
+        },
         "limitations": limitations,
     }
