@@ -143,6 +143,27 @@ def _append_block(
     blocks.append(block)
 
 
+def _extract_cell_text(cell: Any, *, depth: int = 0) -> str:
+    """Extract paragraph text and bounded nested table text from a DOCX table cell."""
+    parts = [paragraph.text for paragraph in cell.paragraphs if paragraph.text.strip()]
+    if depth < 4:
+        seen_nested: set[int] = set()
+        for nested_table in getattr(cell, "tables", ()):
+            for nested_row in nested_table.rows:
+                row_parts: list[str] = []
+                for nested_cell in nested_row.cells:
+                    tc_id = id(nested_cell._tc)
+                    if tc_id in seen_nested:
+                        continue
+                    seen_nested.add(tc_id)
+                    nested_text = _extract_cell_text(nested_cell, depth=depth + 1)
+                    if nested_text:
+                        row_parts.append(nested_text)
+                if row_parts:
+                    parts.append(" | ".join(row_parts))
+    return "\n".join(parts)
+
+
 def _docx_blocks(data: bytes, max_blocks: int, *, max_bytes: int = DEFAULT_MAX_BYTES) -> list[dict[str, Any]]:
     _check_docx_container(data)
     try:
@@ -194,11 +215,17 @@ def _docx_blocks(data: bytes, max_blocks: int, *, max_bytes: int = DEFAULT_MAX_B
         elif isinstance(child, CT_Tbl):
             table_number += 1
             table = Table(child, body)
+            seen_tcs: set[int] = set()
             for row_number, row in enumerate(table.rows, start=1):
                 for cell_number, cell in enumerate(row.cells, start=1):
-                    cell_text = "\n".join(
-                        paragraph.text for paragraph in cell.paragraphs if paragraph.text.strip()
-                    )
+                    # python-docx repeats the same underlying <w:tc> for horizontally
+                    # or vertically merged cells; emit each merged cell once to avoid
+                    # duplicate blocks and gridSpan text amplification.
+                    tc_id = id(cell._tc)
+                    if tc_id in seen_tcs:
+                        continue
+                    seen_tcs.add(tc_id)
+                    cell_text = _extract_cell_text(cell)
                     _append_block(
                         blocks,
                         locator=f"table:{table_number}/row:{row_number}/cell:{cell_number}",
@@ -227,13 +254,14 @@ def _docx_blocks(data: bytes, max_blocks: int, *, max_bytes: int = DEFAULT_MAX_B
                     section=section_number,
                 )
             for table_number, table in enumerate(region.tables, start=1):
+                seen_tcs: set[int] = set()
                 for row_number, row in enumerate(table.rows, start=1):
                     for cell_number, cell in enumerate(row.cells, start=1):
-                        cell_text = "\n".join(
-                            paragraph.text
-                            for paragraph in cell.paragraphs
-                            if paragraph.text.strip()
-                        )
+                        tc_id = id(cell._tc)
+                        if tc_id in seen_tcs:
+                            continue
+                        seen_tcs.add(tc_id)
+                        cell_text = _extract_cell_text(cell)
                         _append_block(
                             blocks,
                             locator=(

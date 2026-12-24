@@ -208,6 +208,32 @@ class RunStore:
                 connection.rollback()
 
     def _initialize(self) -> None:
+        required = {
+            "runs", "run_events", "query_workers", "deepquery_workers",
+            "chat_sessions", "chat_turns", "browser_identities",
+            "production_jobs", "job_attempts", "job_events", "production_workers",
+            "attempt_processes", "production_retry_requests",
+            "freeze_intents", "candidates", "validation_reports",
+            "users", "auth_sessions", "auth_login_attempts", "auth_login_rate_limits",
+            "principal_kb_roles", "raw_source_grants",
+            "principal_permissions", "audit_events",
+            "snapshots", "snapshot_dependency_manifests",
+            "snapshot_visibility_manifests", "knowledge_base_heads",
+            "release_events", "initial_import_requests",
+            "review_rounds", "review_decisions",
+        }
+        # Fast path: an already-initialized v15 store needs no BEGIN IMMEDIATE write
+        # lock, which keeps read-only callers (MCP, status checks) contention-free.
+        if self.database_path.exists() and self.database_path.stat().st_size > 0:
+            with self._connection() as connection:
+                version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+                if version == 15:
+                    tables = {
+                        row["name"]
+                        for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+                    }
+                    if required.issubset(tables):
+                        return
         # Stop API and Workers before upgrading. Schema migrations are transactional.
         with self._connection() as connection:
             connection.execute("PRAGMA foreign_keys=OFF")
@@ -314,20 +340,6 @@ class RunStore:
                 if version < 15:
                     self._upgrade_login_rate_limits(connection)
                     connection.execute("PRAGMA user_version=15")
-                required = {
-                    "runs", "run_events", "query_workers", "deepquery_workers",
-                    "chat_sessions", "chat_turns", "browser_identities",
-                    "production_jobs", "job_attempts", "job_events", "production_workers",
-                    "attempt_processes", "production_retry_requests",
-                    "freeze_intents", "candidates", "validation_reports",
-                    "users", "auth_sessions", "auth_login_attempts", "auth_login_rate_limits",
-                    "principal_kb_roles", "raw_source_grants",
-                    "principal_permissions", "audit_events",
-                    "snapshots", "snapshot_dependency_manifests",
-                    "snapshot_visibility_manifests", "knowledge_base_heads",
-                    "release_events", "initial_import_requests",
-                    "review_rounds", "review_decisions",
-                }
                 tables = {row["name"] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 if not required.issubset(tables):
                     raise RunStoreError("Chat 数据库结构不完整")
@@ -1011,7 +1023,7 @@ class RunStore:
             self._begin_write(connection)
             yield connection
             connection.commit()
-        except Exception:
+        except BaseException:
             connection.rollback()
             raise
         finally:

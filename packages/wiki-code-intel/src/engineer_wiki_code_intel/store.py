@@ -353,14 +353,15 @@ class CodeGraphStore:
         }
 
     def find_symbols(self, query: str, *, limit: int = 25) -> list[dict[str, Any]]:
-        pattern = f"%{query.strip()}%"
         exact = query.strip()
+        escaped = exact.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
         with closing(self._connect()) as conn:
             rows = conn.execute(
                 """
                 SELECT * FROM symbols
                 WHERE name = ? OR qualified_name = ? OR symbol_id = ?
-                   OR name LIKE ? OR qualified_name LIKE ?
+                   OR name LIKE ? ESCAPE '\\' OR qualified_name LIKE ? ESCAPE '\\'
                 ORDER BY
                     CASE
                         WHEN symbol_id = ? THEN 0

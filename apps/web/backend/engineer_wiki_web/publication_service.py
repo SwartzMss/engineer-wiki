@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .authorization import AuthorizationDenied, AuthorizationStore, Principal
+from .markdown_footnotes import fenced_line_mask, footnote_definitions
 from .publication_models import PublishRequest, ReviewDecisionRequest, RollbackRequest
 from .production_artifacts import find_dependency_reductions
 from .run_store import IdempotencyConflict, RunNotFound, RunStateConflict, RunStore, _timestamp
@@ -881,20 +882,8 @@ class PublicationService:
             except (OSError, UnicodeError):
                 continue
 
-            definitions: dict[str, str] = {}
-            definition_lines: set[int] = set()
-            current_id: str | None = None
-            for line_number, line in enumerate(lines):
-                definition = re.match(r"^\s{0,3}\[\^([^\]]+)\]:\s*(.*)$", line)
-                if definition:
-                    current_id, body = definition.groups()
-                    definitions[current_id] = body
-                    definition_lines.add(line_number)
-                elif current_id and (line.startswith("    ") or line.startswith("\t")):
-                    definitions[current_id] += " " + line.strip()
-                    definition_lines.add(line_number)
-                else:
-                    current_id = None
+            definitions, definition_lines = footnote_definitions(lines)
+            fenced = fenced_line_mask(lines)
 
             for reference in references:
                 if not isinstance(reference, dict):
@@ -934,7 +923,7 @@ class PublicationService:
                 for footnote_id in matching_ids:
                     marker = re.compile(r"\[\^" + re.escape(footnote_id) + r"\]")
                     for line_number, line in enumerate(lines):
-                        if line_number in definition_lines or not marker.search(line):
+                        if line_number in definition_lines or fenced[line_number] or not marker.search(line):
                             continue
                         excerpt = line.strip()
                         if excerpt:
@@ -1029,24 +1018,101 @@ class PublicationService:
         status: str | None = None,
         limit: int = 50,
     ) -> list[dict]:
+        """Return lightweight metadata for review-accessible Candidates without write locks or full-disk hashing."""
         if not 1 <= limit <= 100:
             raise ValueError("limit 必须在 1 到 100 之间")
         with self.run_store._connection() as connection:
+            user = self._active_user(connection, actor)
+            is_system_admin = bool(user["is_admin"])
+            self._require_permission(
+                connection, actor, self.knowledge_base_id, "kb.review",
+                is_system_admin=is_system_admin,
+            )
             rows = connection.execute(
-                """SELECT c.candidate_id FROM candidates c
+                """SELECT c.candidate_id,c.job_id,j.knowledge_base_id,j.operation,
+                          c.base_snapshot_id,c.base_release_sequence,
+                          c.candidate_snapshot_id,c.job_input_revision_set_id,
+                          c.candidate_evidence_revision_set_id,
+                          c.dependency_manifest_id,c.visibility_manifest_id,
+                          c.status,c.created_at,
+                          bv.dependency_manifest_id AS base_dependency_manifest_id,
+                          r.target_visibility_manifest_id AS base_visibility_manifest_id,
+                          d.manifest_path AS dependency_manifest_path,
+                          bd.manifest_path AS base_dependency_manifest_path
+                   FROM candidates c
                    JOIN production_jobs j ON j.job_id=c.job_id
+                   LEFT JOIN release_events r
+                     ON r.knowledge_base_id=j.knowledge_base_id
+                    AND r.sequence=c.base_release_sequence
+                   LEFT JOIN snapshot_visibility_manifests bv
+                     ON bv.knowledge_base_id=j.knowledge_base_id
+                    AND bv.visibility_manifest_id=r.target_visibility_manifest_id
+                   LEFT JOIN snapshot_dependency_manifests d
+                     ON d.knowledge_base_id=j.knowledge_base_id
+                    AND d.dependency_manifest_id=c.dependency_manifest_id
+                   LEFT JOIN snapshot_dependency_manifests bd
+                     ON bd.knowledge_base_id=j.knowledge_base_id
+                    AND bd.dependency_manifest_id=bv.dependency_manifest_id
                    WHERE j.knowledge_base_id=?
                      AND (? IS NULL OR c.status=?)
                    ORDER BY c.created_at DESC,c.candidate_id DESC LIMIT ?""",
-                (self.knowledge_base_id,status,status,limit),
+                (self.knowledge_base_id, status, status, limit),
             ).fetchall()
-        visible = []
-        for row in rows:
-            try:
-                candidate = self.get_candidate(row["candidate_id"], actor, include_diff=False)["candidate"]
-            except AuthorizationDenied:
-                continue
-            visible.append(candidate)
+            configured_ids = {source.id for source in self.knowledge_base.raw_sources}
+            visible = []
+            for row in rows:
+                if not row["dependency_manifest_path"] or not row["base_dependency_manifest_path"]:
+                    continue
+                try:
+                    dependency = self.snapshot._read_artifact_json(row["dependency_manifest_path"])
+                    base_dependency = self.snapshot._read_artifact_json(row["base_dependency_manifest_path"])
+                except (SnapshotError, OSError, ValueError):
+                    continue
+                required_sources = (
+                    set(dependency.get("raw_source_ids", []))
+                    | set(base_dependency.get("raw_source_ids", []))
+                )
+                drifted = (
+                    self.snapshot.raw_source_config_drift(
+                        {"dependency_manifest": dependency}, self.knowledge_base.raw_sources
+                    )
+                    | self.snapshot.raw_source_config_drift(
+                        {"dependency_manifest": base_dependency}, self.knowledge_base.raw_sources
+                    )
+                )
+                allowed = True
+                for source_id in sorted(required_sources):
+                    if source_id not in configured_ids or source_id in drifted:
+                        allowed = False
+                        break
+                    grant = connection.execute(
+                        """SELECT 1 FROM raw_source_grants
+                           WHERE principal_id=? AND knowledge_base_id=? AND raw_source_id=?
+                             AND permission='raw.read' AND revoked_at IS NULL""",
+                        (actor.principal_id, self.knowledge_base_id, source_id),
+                    ).fetchone()
+                    if grant is None:
+                        allowed = False
+                        break
+                if not allowed:
+                    continue
+                visible.append({
+                    "candidate_id": row["candidate_id"],
+                    "job_id": row["job_id"],
+                    "knowledge_base_id": row["knowledge_base_id"],
+                    "operation": row["operation"],
+                    "base_snapshot_id": row["base_snapshot_id"],
+                    "base_release_sequence": row["base_release_sequence"],
+                    "candidate_snapshot_id": row["candidate_snapshot_id"],
+                    "job_input_revision_set_id": row["job_input_revision_set_id"],
+                    "candidate_evidence_revision_set_id": row["candidate_evidence_revision_set_id"],
+                    "dependency_manifest_id": row["dependency_manifest_id"],
+                    "visibility_manifest_id": row["visibility_manifest_id"],
+                    "status": row["status"],
+                    "created_at": row["created_at"],
+                    "base_dependency_manifest_id": row["base_dependency_manifest_id"],
+                    "base_visibility_manifest_id": row["base_visibility_manifest_id"],
+                })
         return visible
 
     def list_publishable_candidates(

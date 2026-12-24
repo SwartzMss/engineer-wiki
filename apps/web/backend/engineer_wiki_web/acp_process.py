@@ -98,7 +98,7 @@ class AgentProcess:
         self.process_start_time = process_start_time
 
     @classmethod
-    async def start(cls, command, *, cwd, env, on_started=None):
+    async def start(cls, command, *, cwd, env, on_started=None, on_stopped=None):
         windows = os.name == "nt"
         gated = on_started is not None
         if windows:
@@ -125,12 +125,14 @@ class AgentProcess:
                 except Exception as error:
                     raise HostStopUnconfirmed("无法确认启动失败的 ACP 进程已停止") from error
                 raise
+        started_notified = False
         try:
             process = psutil.Process(proc.pid)
             owner.process_start_time = process.create_time()
             if on_started is not None:
                 group_id = None if windows else os.getpgid(proc.pid)
                 on_started(proc.pid, group_id, owner.process_start_time)
+                started_notified = True
             if windows or gated:
                 proc.stdin.write(b"G")
                 await proc.stdin.drain()
@@ -139,6 +141,9 @@ class AgentProcess:
                 await owner.stop()
             except Exception as error:
                 raise HostStopUnconfirmed("无法确认未授权启动的 ACP 进程已停止") from error
+            if started_notified and on_stopped is not None:
+                with contextlib.suppress(Exception):
+                    on_stopped(proc.pid, owner.process_start_time)
             raise
         return owner
 

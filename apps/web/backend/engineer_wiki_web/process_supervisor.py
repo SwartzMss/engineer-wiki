@@ -311,6 +311,16 @@ class ProductionProcessSupervisor:
             except Exception:
                 return False
             for process in owned_processes:
+                if (
+                    preserve_reconciler
+                    and process_kind == "reconciler"
+                    and self._same_process(
+                        process["pid"], process["process_start_time"],
+                    ) is not None
+                ):
+                    # A Reconciler registered after the first check now owns the
+                    # Intent (or cannot be verified); never kill it from here.
+                    return False
                 try:
                     if not self._stop_record(process):
                         return False

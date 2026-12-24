@@ -11,6 +11,7 @@ initialization (`init`) for Knowledge Bases already whitelisted in `config.yaml`
 """
 from __future__ import annotations
 
+import json
 import shutil
 import tempfile
 import uuid
@@ -419,7 +420,7 @@ def initialize_knowledge_base(
     if head is not None:
         with store._connection() as connection:
             previous_req = connection.execute(
-                """SELECT 1 FROM initial_import_requests
+                """SELECT result_json FROM initial_import_requests
                    WHERE knowledge_base_id=? AND idempotency_key=?""",
                 (knowledge_base.knowledge_base_id, payload.idempotency_key),
             ).fetchone()
@@ -429,6 +430,16 @@ def initialize_knowledge_base(
                 "KB_ALREADY_IMPORTED",
                 409,
             )
+        if payload.mode == "scaffold":
+            # Scaffold mode embeds a fresh generation timestamp, so re-rendering
+            # would change the snapshot digest and fail idempotency replay.
+            stored = json.loads(previous_req["result_json"])
+            return {
+                **stored,
+                "created": False,
+                "no_op": True,
+                "mode": "scaffold",
+            }
 
     if payload.mode == "existing":
         import_req = InitialImportRequest(
@@ -442,6 +453,12 @@ def initialize_knowledge_base(
 
     # mode == "scaffold": protect existing Markdown files unless explicitly acknowledged.
     existing_wiki = _inspect_existing_wiki(snapshot_service, knowledge_base)
+    if existing_wiki.get("error") and not payload.ignore_existing:
+        raise SnapshotError(
+            f"配置目录预检失败，无法确认是否存在人工 Wiki 页面：{existing_wiki['error']}",
+            "INIT_EXISTING_WIKI_CHECK_FAILED",
+            409,
+        )
     if existing_wiki["markdown_count"] > 0 and not payload.ignore_existing:
         raise SnapshotError(
             "配置目录中已存在 Markdown 页面；为保护人工内容，请改用「导入已有 Wiki 目录」模式，或显式确认忽略现有目录。",

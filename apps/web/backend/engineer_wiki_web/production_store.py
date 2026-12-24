@@ -2119,6 +2119,21 @@ class ProductionJobStore:
             ).fetchone()
             return dict(candidate)
 
+    def get_frozen_intent(self, intent_id: str) -> dict | None:
+        with self.run_store._connection() as connection:
+            row = connection.execute(
+                """SELECT i.*,j.owner_id,j.knowledge_base_id,j.operation,j.request_json,
+                          j.base_snapshot_id,j.base_release_sequence,
+                          j.raw_source_ids_json,j.job_input_revision_set_id,
+                          j.skill_fingerprint,j.status AS job_status,
+                          j.cancel_requested_at
+                   FROM freeze_intents i
+                   JOIN production_jobs j ON j.job_id=i.job_id
+                   WHERE i.intent_id=? AND i.state='FROZEN'""",
+                (intent_id,),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
     def list_frozen_intents(self, *, limit: int = 100) -> list[dict]:
         if not 1 <= limit <= 500:
             raise ValueError("limit 必须在 1 到 500 之间")

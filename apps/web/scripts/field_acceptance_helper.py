@@ -489,7 +489,18 @@ def render_acceptance_markdown(preflight: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _ensure_utf8_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _ensure_utf8_stdio()
     parser = argparse.ArgumentParser(
         description="Engineer Wiki 实机验收预检、配置对比、备份演练与记录模板生成工具"
     )

@@ -253,19 +253,21 @@ def _extract_python_file(
             for alias in stmt.names:
                 if alias.name == "*":
                     continue
-                target = base_target
-                if target is None and stmt.level > 0:
-                    sub_mod = f"{stmt.module}.{alias.name}" if stmt.module else alias.name
-                    target = _resolve_python_import(
-                        rel_path, sub_mod, stmt.level, py_index, all_files_set
-                    )
-                elif target is None and stmt.module:
-                    target = _resolve_python_import(
-                        rel_path, f"{stmt.module}.{alias.name}", 0, py_index, all_files_set
-                    )
+                # `from . import helper` / `from pkg import mod` may name a submodule:
+                # prefer that file over the package `__init__.py` before falling back.
+                sub_mod = f"{stmt.module}.{alias.name}" if stmt.module else alias.name
+                sub_target = _resolve_python_import(
+                    rel_path, sub_mod, stmt.level, py_index, all_files_set
+                )
+                if sub_target is not None and sub_target != base_target:
+                    target = sub_target
+                    binding = f"{sub_target}::*"
+                else:
+                    target = base_target
+                    binding = f"{target}::{alias.name}" if target else None
                 bound_name = alias.asname or alias.name
-                if target:
-                    import_bindings[bound_name] = f"{target}::{alias.name}"
+                if binding:
+                    import_bindings[bound_name] = binding
                 expr = ("." * stmt.level) + (stmt.module or "") + f":{alias.name}"
                 file_edges.append(
                     FileEdge(

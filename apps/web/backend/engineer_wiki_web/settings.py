@@ -28,7 +28,7 @@ class Settings:
             raw = yaml.load(resolved_config.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
             value = raw.get("workspace_root", "../..") if isinstance(raw, dict) else "../.."
             if isinstance(value, str) and value.strip():
-                configured_root = Path(value).expanduser()
+                configured_root = Path(value.strip()).expanduser()
                 if not configured_root.is_absolute():
                     configured_root = base_dir / configured_root
                 workspace_root = configured_root.resolve()
@@ -55,7 +55,7 @@ class Settings:
             raw = yaml.load(config_path.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
             value = raw.get("workspace_root", "../..") if isinstance(raw, dict) else "../.."
             if isinstance(value, str) and value.strip():
-                configured_root = Path(value).expanduser()
+                configured_root = Path(value.strip()).expanduser()
                 if not configured_root.is_absolute():
                     configured_root = PROJECT_ROOT / configured_root
                 workspace_root = configured_root.resolve()

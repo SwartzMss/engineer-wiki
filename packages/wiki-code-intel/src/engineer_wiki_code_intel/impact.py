@@ -15,6 +15,7 @@ import subprocess
 from collections import deque
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote_to_bytes
 
 from .revision import iter_safe_files
 from .store import CodeGraphStore
@@ -23,6 +24,54 @@ _LOCATOR_PATH_RE = re.compile(
     r"(?:git|filesystem)\.line_range\((?P<path>[^#)]+?)(?:#L\d+(?:-L\d+)?)?\)"
 )
 _FOOTNOTE_DEF_RE = re.compile(r"^\s{0,3}\[\^([^\]]+)\]:\s*(.*)$")
+_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def _fenced_line_mask(lines: list[str]) -> list[bool]:
+    """Mark lines inside fenced code blocks; illustrative footnotes there are not Evidence."""
+    mask: list[bool] = []
+    fence: tuple[str, int] | None = None
+    for line in lines:
+        match = _FENCE_RE.match(line)
+        if fence is None:
+            if match and not (match.group(1)[0] == "`" and "`" in line[match.end():]):
+                fence = (match.group(1)[0], len(match.group(1)))
+                mask.append(True)
+            else:
+                mask.append(False)
+            continue
+        mask.append(True)
+        if (
+            match
+            and match.group(1)[0] == fence[0]
+            and len(match.group(1)) >= fence[1]
+            and not line[match.end():].strip()
+        ):
+            fence = None
+    return mask
+
+
+def _normalize_rel_path(value: str) -> str | None:
+    """Percent-decode a Locator / changed-file path into a safe POSIX relative path.
+
+    Only a literal leading `./` is removed (never `.lstrip("./")`, which would turn
+    `.github/x.py` into `github/x.py`).
+    """
+    text = value.strip()
+    if not text:
+        return None
+    try:
+        text = unquote_to_bytes(text).decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        return None
+    text = text.replace("\\", "/")
+    while text.startswith("./"):
+        text = text[2:]
+    if not text or text.startswith("/") or "\x00" in text:
+        return None
+    if any(part in {"", ".", ".."} for part in text.split("/")):
+        return None
+    return text
 
 
 def git_changed_files(repo_root: Path, base_ref: str, head_ref: str = "HEAD") -> list[str]:
@@ -61,7 +110,11 @@ def _scan_wiki_evidence_links(wiki_root: Path) -> tuple[dict[str, set[str]], lis
 
         definitions: dict[str, str] = {}
         current_id: str | None = None
-        for line in lines:
+        fenced = _fenced_line_mask(lines)
+        for index, line in enumerate(lines):
+            if fenced[index]:
+                current_id = None
+                continue
             match = _FOOTNOTE_DEF_RE.match(line)
             if match:
                 current_id, body = match.groups()
@@ -75,8 +128,8 @@ def _scan_wiki_evidence_links(wiki_root: Path) -> tuple[dict[str, set[str]], lis
             if "locator=" not in body:
                 continue
             loc_match = _LOCATOR_PATH_RE.search(body)
-            if loc_match:
-                cited_path = loc_match.group("path").strip()
+            cited_path = _normalize_rel_path(loc_match.group("path")) if loc_match else None
+            if cited_path:
                 source_to_pages.setdefault(cited_path, set()).add(rel_page)
             elif "document.block(" in body:
                 # Document locators do not map to source Code Graph paths.
@@ -101,7 +154,9 @@ def analyze_changed_files_impact(
 ) -> dict[str, Any]:
     """Propagate changed source files through Code Graph to symbols, concepts, and Wiki pages."""
     rev = store.metadata()
-    normalized_changes = sorted({f.strip().lstrip("./") for f in changed_files if f.strip()})
+    normalized_changes = sorted({
+        path for path in (_normalize_rel_path(f) for f in changed_files) if path
+    })
 
     direct_symbols: list[dict[str, Any]] = []
     unindexed_files: list[str] = []

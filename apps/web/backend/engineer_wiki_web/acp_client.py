@@ -232,8 +232,12 @@ async def _request(awaitable, *, checkpoint, deadline, owner, client, stderr_tas
                 raise AcpFailure(client.error)
             if stderr_task.done():
                 stderr_task.result()
-            if owner.proc.returncode is not None:
-                raise AcpFailure("TRAE ACP 进程提前退出")
+            if owner.proc.returncode is not None and not task.done():
+                # The Agent may exit right after writing its final response; drain
+                # the pending result briefly before declaring a premature exit.
+                await asyncio.wait({task}, timeout=0.2)
+                if not task.done():
+                    raise AcpFailure("TRAE ACP 进程提前退出")
             done, _ = await asyncio.wait({task}, timeout=0.2)
             if done:
                 if client.error:
@@ -261,7 +265,8 @@ async def run_turn(command, *, workspace, env, prompt, checkpoint, timeout,
     checkpoint()
     try:
         owner = await AgentProcess.start(
-            command, cwd=workspace, env=env, on_started=on_process_started,
+            command, cwd=workspace, env=env,
+            on_started=on_process_started, on_stopped=on_process_stopped,
         )
     except HostStopUnconfirmed:
         raise

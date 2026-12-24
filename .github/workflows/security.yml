@@ -53,12 +53,12 @@ jobs:
           import tomllib
           from pathlib import Path
 
-          for package in ("apps/web", "packages/wiki-document"):
+          for package in ("apps/web", "packages/wiki-document", "packages/wiki-code-intel"):
               config = tomllib.loads(Path(package, "pyproject.toml").read_text(encoding="utf-8"))
               project = config["project"]
               print(*config["build-system"]["requires"], sep="\n")
-              print(*project["dependencies"], sep="\n")
-              print(*project["optional-dependencies"]["dev"], sep="\n")
+              print(*project.get("dependencies", ()), sep="\n")
+              print(*project.get("optional-dependencies", {}).get("dev", ()), sep="\n")
           PY
       - name: Audit resolved Python dependencies
         env:
