@@ -6,7 +6,12 @@ const overview = { page_id: 'overview', title: '演示总览', path: 'index.md' 
 const core = { page_id: 'core', title: '核心模块', path: 'modules/core.md' };
 const pages = [overview, core];
 
-async function fixture(page, { authenticated = true, auditTrace = false, richImpact = false } = {}) {
+async function fixture(page, {
+  authenticated = true,
+  auditTrace = false,
+  richImpact = false,
+  unimported = false,
+} = {}) {
   const candidateId = 'candidate_' + '1'.repeat(32);
   const approvalId = 'approval_' + '2'.repeat(32);
   const baseSnapshotId = original;
@@ -82,6 +87,8 @@ async function fixture(page, { authenticated = true, auditTrace = false, richImp
     snapshot: original, chats: [], runs: [], deepRuns: [], deepEvents: [],
     reads: [], retiredViewRequests: [], online: true, deepqueryReady: true,
     authenticated,
+    initialized: !unimported,
+    initRequest: null,
     reviewCandidates: [candidate],
     reviewDetail,
     releaseHead,
@@ -476,10 +483,96 @@ async function fixture(page, { authenticated = true, auditTrace = false, richImp
       state.reviewCandidates[0].status = 'published';
       return send({ release, head: state.releaseHead, created: true });
     }
-    if (path === base + '/snapshot') return send({
-      knowledge_base_id: kb, display_name: '演示知识库', snapshot_id: state.snapshot,
-      page_count: 2, hidden_page_count: 0, warning_count: 0, pages, warnings: [],
-    });
+    if (path === '/api/v1/admin/knowledge-bases/demo/init-preview' && method === 'GET') {
+      return send({
+        knowledge_base_id: kb,
+        display_name: '演示知识库',
+        configured_path: 'examples/wiki',
+        initialized: state.initialized,
+        head: state.initialized ? {
+          current_snapshot_id: state.snapshot,
+          status: 'published',
+          release_sequence: 1,
+          visibility_mode: 'source_intersection',
+        } : null,
+        recommended_mode: 'scaffold',
+        can_initialize: !state.initialized,
+        blocking_reasons: [],
+        permissions: {
+          can_import: true,
+          can_declassify: true,
+          missing_raw_read_sources: [],
+        },
+        existing_wiki: {
+          directory_exists: false,
+          markdown_count: 0,
+          total_file_count: 0,
+          files: [],
+          truncated: false,
+          error: null,
+        },
+        raw_sources: [{
+          id: 'code-repo',
+          adapter: 'git',
+          ref: 'main',
+          status: 'ready',
+          has_raw_read: true,
+          revision: 'c'.repeat(40),
+          requested_ref: 'main',
+          ref_resolution: 'local_branch',
+          file_count: 14,
+          total_bytes: 20480,
+          docx_count: 1,
+          code_intel_file_count: 9,
+          unsupported_formats: [{ extension: '.pdf', count: 1, sample_paths: ['docs/spec.pdf'] }],
+          message: '来源已就绪，已轻量固定当前版本。',
+        }],
+        capabilities: {
+          git: { available: true, needed: true, message: 'Git 可用' },
+          document_parser: { available: true, version: '1', needed: true, message: 'DOCX 解析器已就绪' },
+          code_intel: { available: true, needed: true, message: '代码图谱引擎已就绪' },
+          skills: {
+            'wiki-ingest': { status: 'available', installed: true, message: '已发现' },
+            'wiki-update': { status: 'available', installed: true, message: '已发现' },
+            'wiki-query': { status: 'available', installed: true, message: '已发现' },
+            'wiki-deepquery': { status: 'available', installed: true, message: '已发现' },
+          },
+          default_runtime: 'trae-acp',
+        },
+        warnings: ['来源 code-repo 轻量发现暂不支持的格式（.pdf），不会阻断初始化，但不会参与内容解析。'],
+      });
+    }
+    if (path === '/api/v1/admin/knowledge-bases/demo/init' && method === 'POST') {
+      state.initRequest = route.request().postDataJSON();
+      state.initialized = true;
+      return route.fulfill({
+        status: 201,
+        json: {
+          knowledge_base_id: kb,
+          snapshot_id: state.snapshot,
+          dependency_manifest_id: 'e'.repeat(64),
+          visibility_manifest_id: 'f'.repeat(64),
+          visibility_mode: 'source_intersection',
+          status: 'published',
+          release_sequence: 1,
+          created: true,
+          no_op: false,
+          mode: state.initRequest.mode,
+        },
+      });
+    }
+    if (path === base + '/snapshot') {
+      if (!state.initialized) {
+        return route.fulfill({
+          status: 409,
+          json: { detail: { code: 'KB_NOT_IMPORTED', message: '知识库尚未显式导入，普通读取已关闭。' } },
+        });
+      }
+      return send({
+        knowledge_base_id: kb, display_name: '演示知识库', snapshot_id: state.snapshot,
+        page_count: 2, hidden_page_count: 0, warning_count: 0, pages, warnings: [],
+      });
+    }
     if (path === base + '/assets') {
       return route.fulfill({
         status: 200,
@@ -1056,4 +1149,24 @@ test('Workspace requires a local account before loading private knowledge bases'
   await page.getByRole('button', { name: '登录' }).click();
   await expect(page.getByRole('heading', { name: '对话', exact: true })).toBeVisible();
   expect(state.authenticated).toBe(true);
+});
+
+test('Cold-start Web Init wizard previews sources and initializes unimported KB', async ({ page }) => {
+  const state = await fixture(page, { unimported: true });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: /初始化知识库 · 演示知识库/ })).toBeVisible();
+  await expect(page.locator('.init-wizard')).toContainText('code-repo');
+  await expect(page.locator('.init-wizard')).toContainText('docs/spec.pdf');
+  await expect(page.locator('.init-wizard')).toContainText('Git 来源能力');
+
+  await page.getByRole('button', { name: '立即初始化知识库' }).click();
+  await expect(page.getByRole('heading', { name: /演示知识库 已建立正式快照/ })).toBeVisible();
+  expect(state.initRequest).toMatchObject({
+    contract_version: '1',
+    mode: 'scaffold',
+    selected_source_ids: ['code-repo'],
+  });
+
+  await page.getByRole('button', { name: '进入知识阅读' }).click();
+  await expect(page.getByRole('combobox', { name: '对话模式' })).toBeVisible();
 });
