@@ -68,6 +68,9 @@ def inspect_raw_sources(knowledge_base: KnowledgeBase, workspace_root: Path) -> 
 
 def deepquery_status(knowledge_base: KnowledgeBase, workspace_root: Path) -> dict[str, Any]:
     discovery = discover_skills()
+    skills_required = bool(
+        discovery.get("require_skills", discovery.get("runtime", "trae-acp") == "trae-acp")
+    )
     skill = next((item for item in discovery["skills"] if item["name"] == "wiki-deepquery"), None)
     sources = inspect_raw_sources(knowledge_base, workspace_root)
     available_sources = [source for source in sources if source["status"] == "available"]
@@ -77,12 +80,16 @@ def deepquery_status(knowledge_base: KnowledgeBase, workspace_root: Path) -> dic
     elif len(available_sources) != len(sources):
         status = "invalid"
         message = "至少一个已授权 Raw Source 不可用；为避免静默漏查，DeepQuery 不可执行"
-    elif skill is None or skill["status"] != "available":
+    elif skills_required and (skill is None or skill["status"] != "available"):
         status = "skill_missing"
         message = "Raw Sources 已配置，但 wiki-deepquery Skill 不可用"
     else:
         status = "ready"
-        message = "Skill 文件和授权来源路径均可用；尚未固定 Revision 或执行调查"
+        message = (
+            "Skill 文件和授权来源路径均可用；尚未固定 Revision 或执行调查"
+            if skills_required
+            else "当前非 TRAE 运行时无需全局 Skill，已授权来源路径均可用；尚未固定 Revision 或执行调查"
+        )
     return {
         "knowledge_base_id": knowledge_base.knowledge_base_id,
         "status": status,

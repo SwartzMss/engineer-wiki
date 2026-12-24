@@ -225,10 +225,33 @@ def run(args: argparse.Namespace) -> None:
     url = f"http://{HOST}:{api_port}" if serve_dist else f"http://{HOST}:{args.frontend_port}"
     processes: dict[str, subprocess.Popen] = {}
     with ExitStack() as cleanup:
+        prev_env = {
+            key: os.environ.get(key)
+            for key in (
+                "ENGINEER_WIKI_API_PORT",
+                "ENGINEER_WIKI_SERVE_DIST",
+                "ENGINEER_WIKI_AGENT_RUNTIME",
+            )
+        }
+
+        def _restore_env() -> None:
+            for key, old_value in prev_env.items():
+                if old_value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = old_value
+
+        cleanup.callback(_restore_env)
         if api_port != API_PORT:
             os.environ["ENGINEER_WIKI_API_PORT"] = str(api_port)
+        else:
+            os.environ.pop("ENGINEER_WIKI_API_PORT", None)
         if serve_dist:
             os.environ["ENGINEER_WIKI_SERVE_DIST"] = "1"
+        else:
+            os.environ.pop("ENGINEER_WIKI_SERVE_DIST", None)
+        if runtime_arg:
+            os.environ["ENGINEER_WIKI_AGENT_RUNTIME"] = runtime_arg
         processes["Web API"] = _start([
             sys.executable, "-m", "uvicorn", "engineer_wiki_web.main:app",
             "--host", HOST, "--port", str(api_port), "--no-proxy-headers",

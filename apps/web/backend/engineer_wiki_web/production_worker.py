@@ -279,6 +279,8 @@ def make_production_prompt(
     knowledge_base: KnowledgeBase,
     base_snapshot_id: str,
     raw_manifest: dict,
+    *,
+    require_skills: bool = True,
 ) -> str:
     sources = [
         {
@@ -294,10 +296,16 @@ def make_production_prompt(
     ]
     skill_name = "wiki-ingest" if operation == "ingest" else "wiki-update"
     request_body = request.get("request", request)
-    return (
+    skill_header = (
         f"必须显式使用当前用户已安装的 TRAE Skill `{skill_name}` 完成本次知识生产；"
         "不要只复述本提示，也不要改用 wiki-query 或 wiki-deepquery。"
-        "当前工作目录就是本次 Candidate Wiki 根目录；它是唯一允许写入的目录。"
+        if require_skills
+        else f"当前通过通用 ACP 运行时执行 `{operation}` 知识生产，无需加载 TRAE Skill；"
+        "请严格遵循以下 Candidate Wiki 写入边界、证据规范与 JSON 协议完成任务。"
+    )
+    return (
+        skill_header
+        + "当前工作目录就是本次 Candidate Wiki 根目录；它是唯一允许写入的目录。"
         "目录初始内容来自固定的 Published Snapshot，是独立副本；不得访问或修改 Artifact Store、正式 Wiki、"
         "原始 Raw Source 路径、其他目录、网络或凭据。"
         "不要运行 shell / 终端命令，不要自行发布、提交、推送或批准。"
@@ -769,6 +777,7 @@ class ProductionWorker:
         prompt = make_production_prompt(
             job["operation"], request, knowledge_base,
             job["base_snapshot_id"], raw_catalog.manifest,
+            require_skills=bool(getattr(self.host, "require_skills", True)),
         )
         session_id = None
         loaded_paths: set[tuple[str, str]] = set()

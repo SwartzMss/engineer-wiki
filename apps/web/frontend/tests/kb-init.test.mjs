@@ -119,4 +119,28 @@ test('evaluateInitSubmission enforces existing-wiki protection and raw/declassif
   // Already initialized KB is blocked.
   const done = makePreview({ initialized: true });
   assert.equal(evaluateInitSubmission(done, 'scaffold', false, ['code-repo']).allowed, false);
+
+  // Truncated existing wiki (>500 files) is blocked in existing mode to avoid silent quarantine.
+  const truncated = makePreview({
+    existing_wiki: {
+      directory_exists: true,
+      markdown_count: 501,
+      total_file_count: 501,
+      files: ['index.md'],
+      truncated: true,
+      error: null,
+    },
+  });
+  assert.equal(evaluateInitSubmission(truncated, 'existing', false, ['code-repo']).allowed, false);
+
+  // Non-TRAE runtime marks missing TRAE skills as ok (not required).
+  const claudeRows = initCapabilityRows(makePreview({
+    capabilities: {
+      ...makePreview().capabilities,
+      default_runtime: 'claude-acp',
+    },
+  }));
+  const claudeUpdate = claudeRows.find(r => r.key === 'skill:wiki-update');
+  assert.equal(claudeUpdate?.ok, true);
+  assert.equal(claudeUpdate?.needed, false);
 });

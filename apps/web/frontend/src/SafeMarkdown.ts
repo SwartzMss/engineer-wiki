@@ -23,10 +23,16 @@ const baseComponents: Components = {
     return createElement('code', { className }, children);
   },
   pre: ({ children }) => {
+    const isMermaidChild = (item: unknown): boolean =>
+      isValidElement<{ className?: string }>(item)
+      && (
+        item.type === MermaidDiagram
+        || /(?:^|\s)language-mermaid(?:\s|$)/.test(item.props?.className ?? '')
+      );
     const child = Array.isArray(children)
-      ? children.find((item) => isValidElement(item) && item.type === MermaidDiagram)
-      : children;
-    if (isValidElement(child) && child.type === MermaidDiagram) return child;
+      ? children.find(isMermaidChild)
+      : (isMermaidChild(children) ? children : undefined);
+    if (isValidElement(child)) return child;
     return createElement('pre', null, children);
   },
 };

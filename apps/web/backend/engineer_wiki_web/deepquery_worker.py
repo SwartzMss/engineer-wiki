@@ -414,6 +414,8 @@ class DeepQueryHost(Protocol):
 def make_deepquery_prompt(
     question: str, wiki_snapshot_id: str, raw_manifest: dict,
     parent_context: dict | None = None,
+    *,
+    require_skills: bool = True,
 ) -> str:
     manifest = {
         "snapshot_id": raw_manifest["snapshot_id"],
@@ -429,9 +431,14 @@ def make_deepquery_prompt(
             for item in raw_manifest["sources"]
         ],
     }
-    return (
+    skill_header = (
         "必须显式使用当前用户已安装的 TRAE Skill `wiki-deepquery` 完成本次调查；不得改用 wiki-query。"
-        "当前 ACP 工作目录由平台创建，只读；仅包含本轮 Wiki、Raw Source 目录索引和已按需读取的文件。"
+        if require_skills
+        else "当前通过通用 ACP 运行时执行深度只读调查，无需加载 TRAE Skill；请严格遵循以下平台边界、协议和 JSON 输出契约完成调查。"
+    )
+    return (
+        skill_header
+        + "当前 ACP 工作目录由平台创建，只读；仅包含本轮 Wiki、Raw Source 目录索引和已按需读取的文件。"
         "Wiki 根目录为 ./wiki；先读取 ./wiki/.wiki-query-index.json 并按需读取 Wiki Markdown。"
         "普通 Raw Source 文件目录为 ./raw/sources；按需解析的 DOCX 位于 ./raw/documents/<source-id>/；"
         "完整路径索引位于 ./raw/catalog/<source-id>/，"
@@ -461,7 +468,7 @@ def make_deepquery_prompt(
         "需要引用时仍必须请求并物化原文件。"
         "平台会校验文件请求并物化文件，然后在同一 ACP Session 中继续本轮调查。"
         "普通文本文件可直接从 ./raw/sources 读取；文档必须从对应 Manifest 条目的 materialized_path 读取 JSON blocks。"
-        "文档 block 包含 locator、kind、text；文档引用必须提供 locator（如 paragraph:12、table:2/row:3/cell:1、page:4），"
+        "文档 block 包含 locator、kind、text；文档引用必须提供 locator（如 paragraph:12、table:2/row:3/cell:1、section:1/header/paragraph:1），"
         "line_start/line_end 均为 null。普通 UTF-8 文件继续使用行号引用。"
         "服务端用原始文档 SHA-256 和解析内容摘要双重绑定；不要把解析 JSON 的行号当作原始文档页码。"
         "旧版 .doc 与 .pdf 不受支持。若它们与问题相关，将其列入未读取范围。"
@@ -812,6 +819,7 @@ class DeepQueryWorker:
             prompt = make_deepquery_prompt(
                 request["input"]["question"], wiki["snapshot_id"], raw_manifest,
                 parent_context=parent_context,
+                require_skills=bool(getattr(self.host, "require_skills", True)),
             )
             session_id = None
             loaded_paths: set[tuple[str, str]] = set()

@@ -16,6 +16,11 @@ import type {
 } from './types';
 
 let authCsrfToken: string | null = null;
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
 
 export interface AuthUser {
   user_id: string;
@@ -95,7 +100,8 @@ export interface SkillStatus {
 }
 
 export interface SkillDiscovery {
-  runtime: 'trae-acp';
+  runtime: string;
+  require_skills?: boolean;
   agent_load_state: 'unknown';
   skills: SkillStatus[];
   note: string;
@@ -142,14 +148,30 @@ export async function fetchSkillStatus(signal?: AbortSignal): Promise<SkillDisco
 async function readApiError(response: Response): Promise<ApiError> {
   try {
     const body = await response.json() as {
-      detail?: { code?: string; message?: string } | string;
+      detail?: { code?: string; message?: string; permission?: string; raw_source_id?: string }
+        | Array<{ msg?: string; loc?: Array<string | number> }>
+        | string;
     };
     if (typeof body.detail === 'string') {
       return new ApiError(body.detail, undefined, response.status);
     }
-    if (body.detail && typeof body.detail === 'object') {
+    if (Array.isArray(body.detail) && body.detail.length > 0) {
+      const messages = body.detail
+        .map(item => item?.msg)
+        .filter((msg): msg is string => typeof msg === 'string' && msg.length > 0);
+      if (messages.length > 0) {
+        return new ApiError(messages.join('；'), 'VALIDATION_ERROR', response.status);
+      }
+    }
+    if (body.detail && typeof body.detail === 'object' && !Array.isArray(body.detail)) {
+      let message = body.detail.message;
+      if (!message && body.detail.permission) {
+        message = body.detail.raw_source_id
+          ? `缺少权限 ${body.detail.permission}（来源 ${body.detail.raw_source_id}）`
+          : `缺少所需权限：${body.detail.permission}`;
+      }
       return new ApiError(
-        body.detail.message ?? ('请求失败：HTTP ' + response.status),
+        message ?? ('请求失败：HTTP ' + response.status),
         body.detail.code,
         response.status,
       );
@@ -266,25 +288,47 @@ export async function fetchWikiGraph(
 
 async function sessionFetch(url: string, options?: RequestInit): Promise<Response> {
   const method = (options?.method ?? 'GET').toUpperCase();
-  const headers = new Headers(options?.headers);
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
-    let csrf = authCsrfToken;
-    if (!csrf) {
-      const session = await fetchAuthSession();
-      csrf = session.authenticated ? authCsrfToken : null;
+  const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(method);
+
+  const runOnce = async (forceRefreshCsrf: boolean): Promise<Response> => {
+    const headers = new Headers(options?.headers);
+    if (isMutation) {
+      let csrf = forceRefreshCsrf ? null : authCsrfToken;
+      if (!csrf) {
+        const session = await fetchAuthSession(options?.signal ?? undefined);
+        csrf = session.authenticated ? authCsrfToken : null;
+      }
+      if (!csrf) {
+        unauthorizedHandler?.();
+        throw new ApiError('登录状态已失效，请重新登录', 'AUTHENTICATION_REQUIRED', 401);
+      }
+      headers.set('X-CSRF-Token', csrf);
     }
-    if (!csrf) {
-      throw new ApiError('登录状态已失效，请重新登录', 'AUTHENTICATION_REQUIRED');
+    if (options?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    return await fetch(url, {
+      ...options,
+      headers,
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+  };
+
+  let response = await runOnce(false);
+  if (response.status === 403 && isMutation) {
+    try {
+      const cloned = await response.clone().json() as { detail?: { code?: string } };
+      if (cloned?.detail?.code === 'CSRF_INVALID') {
+        response = await runOnce(true);
+      }
+    } catch {
+      // Ignore non-JSON 403 bodies.
     }
-    headers.set('X-CSRF-Token', csrf);
   }
-  if (options?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-  return await fetch(url, {
-    ...options,
-    headers,
-    credentials: 'same-origin',
-    cache: 'no-store',
-  });
+  if (response.status === 401 && !url.startsWith('/api/v1/auth/login')) {
+    authCsrfToken = null;
+    unauthorizedHandler?.();
+  }
+  return response;
 }
 
 export interface QueryCitation {
@@ -1163,6 +1207,38 @@ export async function revokeAdminSpecialPermission(
     { method: 'DELETE' },
   );
   if (!response.ok) throw await readApiError(response);
+}
+
+export async function fetchAuthPrincipal(
+  knowledgeBaseId?: string,
+  signal?: AbortSignal,
+): Promise<{ roles: string[]; knowledge_base_id: string | null }> {
+  const suffix = knowledgeBaseId
+    ? '?knowledge_base_id=' + encodeURIComponent(knowledgeBaseId)
+    : '';
+  const response = await sessionFetch('/api/v1/auth/principal' + suffix, {
+    signal,
+    cache: 'no-store',
+  });
+  if (!response.ok) throw await readApiError(response);
+  return await response.json() as { roles: string[]; knowledge_base_id: string | null };
+}
+
+export async function resetAdminUserPassword(
+  userId: string,
+  password: string,
+  reason: string,
+): Promise<AdminUser> {
+  const response = await sessionFetch(
+    '/api/v1/admin/users/' + encodeURIComponent(userId) + '/password-reset',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password, reason }),
+    },
+  );
+  if (!response.ok) throw await readApiError(response);
+  return ((await response.json()) as { user: AdminUser }).user;
 }
 
 export async function fetchAdminAuditEvents(

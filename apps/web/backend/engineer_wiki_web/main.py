@@ -1562,15 +1562,29 @@ def create_production_job(
             )
 
         skill_name = "wiki-ingest" if payload.operation == "ingest" else "wiki-update"
-        skill = discover_skill(skill_name)
-        if skill["status"] != "available" or not skill.get("fingerprint"):
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "code": "PRODUCTION_SKILL_UNAVAILABLE",
-                    "message": f"{skill_name} Skill 不可用：{skill['message']}",
-                },
-            )
+        from .agent_runtime import RuntimeConfigError, get_runtime
+        try:
+            active_runtime = get_runtime()
+            require_skills = active_runtime.require_skills
+            runtime_id = active_runtime.runtime_id
+        except RuntimeConfigError:
+            require_skills = True
+            runtime_id = "trae-acp"
+        if require_skills:
+            skill = discover_skill(skill_name)
+            if skill["status"] != "available" or not skill.get("fingerprint"):
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "PRODUCTION_SKILL_UNAVAILABLE",
+                        "message": f"{skill_name} Skill 不可用：{skill['message']}",
+                    },
+                )
+            skill_fingerprint = skill["fingerprint"]
+        else:
+            skill_fingerprint = hashlib.sha256(
+                f"runtime-no-skill:{runtime_id}:{skill_name}".encode("utf-8")
+            ).hexdigest()
 
         catalog = None
         with tempfile.TemporaryDirectory(prefix="engineer-wiki-raw-pin-") as temporary:
@@ -1644,7 +1658,7 @@ def create_production_job(
             owner_id=principal.principal_id,
             raw_source_ids=raw_source_ids,
             job_input_revision_set_id=revision_set_id,
-            skill_fingerprint=skill["fingerprint"],
+            skill_fingerprint=skill_fingerprint,
             expected_base_snapshot_id=(
                 payload.expected_base_snapshot_id
                 if payload.expected_base_snapshot_id is not None

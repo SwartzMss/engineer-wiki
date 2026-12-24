@@ -13,6 +13,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import {
+  ApiError,
   cancelDeepQueryRun,
   createDeepQueryRun,
   fetchDeepQueryEvents,
@@ -261,6 +262,9 @@ export default function DeepQueryPanel({
       setEvents([]);
       return;
     }
+    if (session?.session_id === selectedSessionId) {
+      return;
+    }
     const controller = new AbortController();
     setSession(null);
     setSessionLoading(true);
@@ -293,10 +297,18 @@ export default function DeepQueryPanel({
   function applyRunToSession(sessionId: string, next: DeepQueryRun) {
     setSession(current => {
       if (!current || current.session_id !== sessionId) return current;
-      const runs = current.runs.map(item => item.run_id === next.run_id ? next : item);
+      const runs = current.runs.map(item =>
+        item.run_id === next.run_id
+          ? {
+              ...item,
+              ...next,
+              // Cancelled runs after raw.read revocation return a redacted payload without `request`.
+              request: next.request ?? item.request,
+            }
+          : item,
+      );
       return { ...current, runs };
     });
-
   }
 
   useEffect(() => {
@@ -309,7 +321,7 @@ export default function DeepQueryPanel({
       try {
         const [next, nextEvents] = await Promise.all([
           fetchDeepQueryRun(runId, controller.signal),
-          fetchDeepQueryEvents(runId, controller.signal),
+          fetchDeepQueryEvents(runId, controller.signal).catch(() => []),
         ]);
         if (controller.signal.aborted) return;
         applyRunToSession(sessionId, next);
@@ -321,6 +333,8 @@ export default function DeepQueryPanel({
       } catch (err) {
         if (!controller.signal.aborted) {
           setPollError(err instanceof Error ? err.message : '暂时无法获取调查进度');
+          const status = err instanceof ApiError ? err.status : undefined;
+          if (status === 401 || status === 403 || status === 404) return;
           timer = window.setTimeout(poll, 3000);
         }
       }
@@ -330,7 +344,7 @@ export default function DeepQueryPanel({
       controller.abort();
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [session?.session_id, latestRun?.run_id, latestRun?.execution_status, selectedSessionId]);
+  }, [session?.session_id, latestRun?.run_id, selectedSessionId]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -400,7 +414,10 @@ export default function DeepQueryPanel({
     try {
       const next = await cancelDeepQueryRun(latestRun.run_id);
       applyRunToSession(session.session_id, next);
-      setEvents(await fetchDeepQueryEvents(latestRun.run_id));
+      if (next.message && !next.request) {
+        setError(next.message);
+      }
+      setEvents(await fetchDeepQueryEvents(latestRun.run_id).catch(() => []));
     } catch (err) {
       setError(err instanceof Error ? err.message : '取消调查失败');
     } finally {

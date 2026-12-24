@@ -13,8 +13,10 @@ import type { ProductionJob, ProductionJobEvent } from './api';
 
 const statusLabels: Record<string, string> = {
   queued: '排队中',
+  claimed: '已领取',
   starting: '启动中',
   running: '执行中',
+  validating: '校验中',
   cancel_requested: '正在取消',
   freezing: '冻结候选',
   completed: '已完成',
@@ -23,6 +25,10 @@ const statusLabels: Record<string, string> = {
   cancelled: '已取消',
   interrupted: '执行中断',
 };
+
+const ACTIVE_STATUSES = new Set([
+  'queued', 'claimed', 'starting', 'running', 'validating', 'freezing', 'cancel_requested',
+]);
 
 function formatTime(value?: string | null): string {
   if (!value) return '—';
@@ -33,10 +39,16 @@ function formatTime(value?: string | null): string {
 function statusClass(status: string): string {
   if (['completed', 'delivered'].includes(status)) return 'production-status is-success';
   if (['failed', 'interrupted'].includes(status)) return 'production-status is-error';
-  if (['queued', 'starting', 'running', 'freezing', 'cancel_requested'].includes(status)) {
+  if (ACTIVE_STATUSES.has(status)) {
     return 'production-status is-active';
   }
   return 'production-status';
+}
+
+function operationLabel(operation: string): string {
+  if (operation === 'ingest') return 'Ingest';
+  if (operation === 'import') return 'Import';
+  return 'Update';
 }
 
 export default function ProductionWorkspace({
@@ -55,7 +67,8 @@ export default function ProductionWorkspace({
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [retrying, setRetrying] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -63,16 +76,28 @@ export default function ProductionWorkspace({
     () => jobs.find(job => job.job_id === selectedJobId) ?? jobs[0] ?? null,
     [jobs, selectedJobId],
   );
+  const hasActiveJobs = useMemo(
+    () => jobs.some(job => ACTIVE_STATUSES.has(job.status)),
+    [jobs],
+  );
 
-  const loadJobs = useCallback(async (signal?: AbortSignal) => {
+  const loadJobs = useCallback(async (signal?: AbortSignal): Promise<boolean> => {
     try {
       const result = await fetchProductionJobs(knowledgeBaseId, signal);
+      if (signal?.aborted) return false;
       setJobs(result);
       setSelectedJobId(current => current && result.some(job => job.job_id === current)
         ? current : result[0]?.job_id ?? null);
-      setError(null);
+      setLoadError(null);
+      return true;
     } catch (cause) {
-      if (!signal?.aborted) setError(cause instanceof Error ? cause.message : '无法读取生产任务');
+      if (!signal?.aborted) {
+        setLoadError(cause instanceof Error ? cause.message : '无法读取生产任务');
+        if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
+          return false;
+        }
+      }
+      return true;
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
@@ -81,12 +106,25 @@ export default function ProductionWorkspace({
   useEffect(() => {
     const controller = new AbortController();
     void loadJobs(controller.signal);
-    const timer = window.setInterval(() => void loadJobs(), 4000);
+    return () => controller.abort();
+  }, [loadJobs]);
+
+  useEffect(() => {
+    if (!hasActiveJobs) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    const poll = async () => {
+      const shouldContinue = await loadJobs(controller.signal);
+      if (!controller.signal.aborted && shouldContinue) {
+        timer = window.setTimeout(() => void poll(), 4000);
+      }
+    };
+    timer = window.setTimeout(() => void poll(), 4000);
     return () => {
       controller.abort();
-      window.clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [loadJobs]);
+  }, [hasActiveJobs, loadJobs]);
 
   useEffect(() => {
     if (!selectedJob) {
@@ -94,29 +132,38 @@ export default function ProductionWorkspace({
       return;
     }
     const controller = new AbortController();
+    let timer: number | undefined;
+    const jobId = selectedJob.job_id;
+    const active = ACTIVE_STATUSES.has(selectedJob.status);
     const loadEvents = async () => {
       try {
-        const result = await fetchProductionJobEvents(selectedJob.job_id, controller.signal);
-        if (!controller.signal.aborted) setEvents(result);
+        const result = await fetchProductionJobEvents(jobId, controller.signal);
+        if (!controller.signal.aborted) {
+          setEvents(result);
+          if (active) timer = window.setTimeout(() => void loadEvents(), 4000);
+        }
       } catch (cause) {
         if (!controller.signal.aborted) {
-          setError(cause instanceof Error ? cause.message : '无法读取任务事件');
+          setLoadError(cause instanceof Error ? cause.message : '无法读取任务事件');
+          const status = cause instanceof ApiError ? cause.status : undefined;
+          if (active && status !== 401 && status !== 403 && status !== 404) {
+            timer = window.setTimeout(() => void loadEvents(), 4000);
+          }
         }
       }
     };
     void loadEvents();
-    const timer = window.setInterval(() => void loadEvents(), 4000);
     return () => {
       controller.abort();
-      window.clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [selectedJob?.job_id]);
+  }, [selectedJob?.job_id, selectedJob?.status]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!goal.trim()) return;
     setSubmitting(true);
-    setError(null);
+    setActionError(null);
     setErrorCode(null);
     setNotice(null);
     try {
@@ -138,7 +185,7 @@ export default function ProductionWorkspace({
         : '任务已提交，Production Worker 正在处理。');
       await loadJobs();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '创建生产任务失败');
+      setActionError(cause instanceof Error ? cause.message : '创建生产任务失败');
       setErrorCode(cause instanceof ApiError ? (cause.code ?? null) : null);
     } finally {
       setSubmitting(false);
@@ -146,35 +193,38 @@ export default function ProductionWorkspace({
   }
 
   async function cancel(job: ProductionJob) {
-    setError(null);
+    setActionError(null);
+    setErrorCode(null);
     try {
       await cancelProductionJob(job.job_id);
       setNotice('已提交取消请求。');
       await loadJobs();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '取消任务失败');
+      setActionError(cause instanceof Error ? cause.message : '取消任务失败');
     }
   }
 
   async function retry(job: ProductionJob) {
     setRetrying(true);
-    setError(null);
+    setActionError(null);
+    setErrorCode(null);
     setNotice(null);
     try {
       await retryProductionJob(job.job_id, 'web-retry-' + crypto.randomUUID());
       setNotice('Supervisor 已确认旧进程停止，新的 Attempt 已排队。');
       await loadJobs();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '安全重试失败');
+      setActionError(cause instanceof Error ? cause.message : '安全重试失败');
     } finally {
       setRetrying(false);
     }
   }
 
   const canCancel = selectedJob && (
-    ['queued', 'starting', 'running', 'cancel_requested', 'freezing'].includes(selectedJob.status)
-    || selectedJob.status === 'interrupted' && Boolean(selectedJob.cancel_requested_at)
+    ACTIVE_STATUSES.has(selectedJob.status)
+    || selectedJob.status === 'interrupted'
   );
+  const displayError = actionError ?? loadError;
 
   return (
     <main className="production-workspace">
@@ -189,9 +239,9 @@ export default function ProductionWorkspace({
         </button>
       </header>
 
-      {error && (
+      {displayError && (
         <div className="production-notice is-error" role="alert">
-          <span>{error}</span>
+          <span>{displayError}</span>
           {errorCode === 'KB_NOT_IMPORTED' && onOpenInit && (
             <button type="button" className="init-wizard-secondary" onClick={onOpenInit} style={{ marginInlineStart: '0.75rem' }}>
               前往初始化知识库
@@ -246,7 +296,7 @@ export default function ProductionWorkspace({
                     aria-current={selectedJob?.job_id === job.job_id ? 'true' : undefined}
                     onClick={() => setSelectedJobId(job.job_id)}>
                     <span className="production-job-title">
-                      <strong>{job.operation === 'ingest' ? 'Ingest' : 'Update'}</strong>
+                      <strong>{operationLabel(job.operation)}</strong>
                       <span className={statusClass(job.status)}>{statusLabels[job.status] ?? job.status}</span>
                     </span>
                     <span>{job.request.goal}</span>

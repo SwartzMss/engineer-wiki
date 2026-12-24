@@ -22,11 +22,13 @@ def probe(host, report=print) -> None:
                   "content_status": "unreviewed", "markdown": "# Probe\n\n校验码：" + page_token},
     }}
     try:
+        require_skills = bool(getattr(host, "require_skills", True))
         prepare_view(view, snapshot, lambda: None)
         report("1/2 启动 Agent、握手、创建 Session、读取合成 Wiki 并正常退出")
         first, session_id = host.execute_chat(view, make_prompt(
             "读取 index.md 的校验码，只在 answer 中输出校验码。"
-            "另请记住本轮会话记忆码 " + memory_token + "，下一轮会询问。"
+            "另请记住本轮会话记忆码 " + memory_token + "，下一轮会询问。",
+            require_skills=require_skills,
         ), lambda: None, None, lambda _: None)
         answer = bind_answer(first, snapshot)
         if answer.outcome != "PASS" or answer.answer.strip() != page_token or not answer.citations:
@@ -41,7 +43,8 @@ def probe(host, report=print) -> None:
         report("2/2 重新启动 Agent、恢复原 Session、验证历史上下文及页面引用")
         second, restored = host.execute_chat(view, make_prompt(
             "请回忆上一轮我让你记住的会话记忆码，并读取当前 index.md 的校验码。"
-            "answer 仅输出这两个码，以一个空格隔开（记忆码在前）。"
+            "answer 仅输出这两个码，以一个空格隔开（记忆码在前）。",
+            require_skills=require_skills,
         ), lambda: None, session_id, lambda _: None)
         answer = bind_answer(second, snapshot)
         if (restored != session_id or answer.outcome != "PASS" or not answer.citations

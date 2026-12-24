@@ -66,12 +66,17 @@ export function initCapabilityRows(preview: KnowledgeBaseInitPreview): InitCapab
   for (const skillName of ['wiki-ingest', 'wiki-update', 'wiki-query', 'wiki-deepquery']) {
     const skill = capabilities.skills[skillName];
     if (!skill) continue;
+    const needed = capabilities.default_runtime === 'trae-acp';
     rows.push({
       key: `skill:${skillName}`,
       label: `Skill: ${skillName}`,
-      ok: skill.installed,
-      needed: capabilities.default_runtime === 'trae-acp',
-      detail: skill.installed ? '已发现有效 Skill' : skill.message,
+      ok: skill.installed || !needed,
+      needed,
+      detail: skill.installed
+        ? '已发现有效 Skill'
+        : needed
+          ? skill.message
+          : `当前运行时 ${capabilities.default_runtime} 无需全局 TRAE Skill`,
     });
   }
   return rows;
@@ -93,6 +98,18 @@ export function evaluateInitSubmission(
     }
     if (preview.existing_wiki.error) {
       return { allowed: false, reason: preview.existing_wiki.error };
+    }
+    if (preview.existing_wiki.truncated) {
+      return {
+        allowed: false,
+        reason: '已有 Wiki 文件超过 500 个，Web 预检列表已截断；为避免未分类文件触发隔离，请改用显式初始导入 API 提供完整文件分类。',
+      };
+    }
+    if (preview.raw_sources.length === 0 && !preview.permissions.can_declassify) {
+      return {
+        allowed: false,
+        reason: '无 Raw Source 的独立知识库（开放为 kb_readers）需要 kb.declassify 权限。',
+      };
     }
     if (preview.permissions.missing_raw_read_sources.length > 0 && preview.raw_sources.length > 0) {
       return {

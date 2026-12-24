@@ -456,5 +456,6 @@ export interface AdminAuditEvent {
   target_id: string;
   outcome: string;
   reason: string | null;
+  metadata?: Record<string, unknown>;
   created_at: string;
 }

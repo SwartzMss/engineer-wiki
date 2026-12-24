@@ -57,7 +57,8 @@ export default function QueryPanel({ knowledgeBaseId, snapshotId, pages, onNavig
   const outdated = !!current && current.snapshot_id !== snapshotId;
   const blocked = !!current && !current.active && !current.can_continue;
   const querySkill = skillDiscovery?.skills.find(skill => skill.name === 'wiki-query');
-  const querySkillReady = querySkill?.status === 'available';
+  const skillsRequired = skillDiscovery?.require_skills ?? (skillDiscovery?.runtime === 'trae-acp');
+  const querySkillReady = !skillsRequired || querySkill?.status === 'available';
   const disabled = pending || loading || active || outdated || blocked || (!!selected && !current) || !!pollError;
   const canSend = !disabled && availability === 'online' && !skillLoading && !skillError
     && querySkillReady && !!question.trim();
