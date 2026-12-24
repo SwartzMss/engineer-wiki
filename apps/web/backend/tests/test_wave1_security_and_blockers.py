@@ -263,6 +263,12 @@ def test_reimport_reconciles_immediately_under_supervisor_managed_worker(
         def review(self, workdir, prompt, checkpoint, **kwargs):
             return {"outcome": "PASS", "summary": "Verified manual edit", "findings": []}
 
+    monkeypatch.setattr(
+        production_worker.ProductionProcessSupervisor,
+        "capture_current_process",
+        staticmethod(lambda: {"pid": 987654, "process_group_id": 987654, "process_start_time": 123.0}),
+    )
+
     worker = ProductionWorker(
         tmp_path,
         store,
