@@ -110,20 +110,28 @@ All authorization mutations are auditable and take effect on the next request. R
 
 ## 7. API surface
 
-Proposed v1 endpoints:
+Implemented v1 endpoints:
 
 - `POST /api/v1/auth/login`
 - `POST /api/v1/auth/logout`
 - `GET /api/v1/auth/session`
-- `POST /api/v1/auth/password`
+- `GET /api/v1/auth/principal`
 - `GET /api/v1/admin/users`
 - `POST /api/v1/admin/users`
 - `PATCH /api/v1/admin/users/{user_id}`
 - `POST /api/v1/admin/users/{user_id}/password-reset`
-- `GET /api/v1/admin/users/{user_id}/sessions`
-- `DELETE /api/v1/admin/users/{user_id}/sessions`
+- `GET /api/v1/admin/knowledge-bases/{knowledge_base_id}/access`
+- `PUT /api/v1/admin/knowledge-bases/{knowledge_base_id}/principals/{user_id}/roles`
+- `DELETE /api/v1/admin/knowledge-bases/{knowledge_base_id}/principals/{user_id}/roles/{role}`
+- `PUT /api/v1/admin/knowledge-bases/{knowledge_base_id}/principals/{user_id}/raw-sources/{raw_source_id}`
+- `DELETE /api/v1/admin/knowledge-bases/{knowledge_base_id}/principals/{user_id}/raw-sources/{raw_source_id}`
+- `PUT /api/v1/admin/knowledge-bases/{knowledge_base_id}/principals/{user_id}/permissions`
+- `DELETE /api/v1/admin/knowledge-bases/{knowledge_base_id}/principals/{user_id}/permissions/{permission}`
+- `GET /api/v1/admin/audit-events`
 
-These endpoints are subject to explicit route-level permissions. The first administrator bootstrap is a local CLI operation, not an HTTP endpoint.
+Planned (not yet implemented): `POST /api/v1/auth/password` (self-service password change) and `GET|DELETE /api/v1/admin/users/{user_id}/sessions` (per-session inspection; disabling a user or resetting their password already revokes all active sessions).
+
+These endpoints are subject to explicit route-level permissions. The first administrator bootstrap is a local CLI operation (`engineer-wiki-admin`), not an HTTP endpoint.
 
 ## 8. Migration and compatibility
 

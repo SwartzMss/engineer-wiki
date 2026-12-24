@@ -1,5 +1,7 @@
 # Phase 1：Wiki Skills 与 Validator 迁入
 
+> **[历史迁移归档 — 已完成]** 本文记录早期三仓合并至 Monorepo 期间的迁移步骤与基线验收，仅供历史追溯；当前最新部署与架构请以根 `README.md`、`docs/architecture.md` 及 `docs/deployment.md` 为准。
+
 本阶段将 `engineer-llm-wiki` 的 Skill 契约、文档、候选 Validator 和回归测试迁入 Monorepo 的 `packages/wiki-skills`。目标是统一维护入口，同时保留 Agent 对五个 Skill 的独立发现与调用。
 
 ## 迁移来源

@@ -59,11 +59,9 @@ wiki/
 
 ## 快照与缓存
 
-snapshot_id 是知识库 ID、配置路径、可见 Markdown 文件的相对路径与内容 SHA-256、读取警告及隐藏文件计数的摘要。它不是 Git commit，不提供历史恢复，也不是事务性文件系统快照。
+正式知识库接入（Web 引导初始化或 Initial Import）后，Web Reader / Search / Graph / Query 统一读取 Artifact Store 中由 `knowledge_base_heads.current_snapshot_id` 指向的**不可变 Published Snapshot**，而不再直接读取外部可变 Wiki 目录。修改外部目录中的 Markdown 不会自动改变线上版本，必须通过显式 Re-import 或 Production Job 生成 Candidate，经审核与发布后原子切换 Head。
 
-Reader 使用进程内文件级 LRU 缓存，最多 64 MiB / 10,000 条记录。每次扫描仍重新枚举目录并检查文件身份、大小、时间戳和路径边界；显式刷新及 ACP Worker 会重新读取字节。新增、删除、修改和重命名会反映到下一次快照。缓存不落盘，不保证面对恶意并发写入者的事务一致性。
-
-Search 索引和 Chat 查询视图均为派生数据，不写入 Wiki 目录。
+`snapshot_id` 采用 `wiki-inventory-v1`（`sha256:<inventory-digest>`）内容清单摘要。Reader 内部仍保留进程内文件级 LRU 缓存（最多 64 MiB / 10,000 条记录）用于加速读取；显式刷新及 ACP Worker 会校验不可变快照字节。Search 索引和 Chat 查询视图均为派生数据，不写入 Wiki 目录。
 
 ## Chat
 

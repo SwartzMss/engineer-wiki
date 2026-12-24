@@ -1,5 +1,7 @@
 # Phase 1：Web 前后端迁入与数据兼容
 
+> **[历史迁移归档 — 已完成]** 本文记录早期三仓合并至 Monorepo 期间的迁移步骤与基线验收，仅供历史追溯；当前最新部署与架构请以根 `README.md`、`docs/architecture.md` 及 `docs/deployment.md` 为准。
+
 本阶段将 `engineer-wiki-web` 迁入 `apps/web`，保持 Reader、Search、Graph、Query / DeepQuery、ACP Worker、前端交互、安装和离线 npm 能力。这里是代码迁移，不是 Web 功能重写，也不提前实现后续 Job / Review / Publish 控制面。
 
 ## 固定迁移基线

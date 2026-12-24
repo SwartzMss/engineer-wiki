@@ -39,6 +39,19 @@ class SkillBundleTests(unittest.TestCase):
                     )
                     self.assertTrue(resolved.is_file(), f"{manifest}: missing reference: {destination}")
 
+    def test_all_skill_markdown_links_stay_valid_and_inside_the_skill_directory(self):
+        for name in (*SKILL_NAMES, "wiki-lint"):
+            skill_root = (ROOT / "skills" / name).resolve()
+            for md_file in sorted(skill_root.rglob("*.md")):
+                with self.subTest(file=md_file):
+                    for destination in local_markdown_links(md_file.read_text(encoding="utf-8")):
+                        resolved = (md_file.parent / destination).resolve()
+                        self.assertTrue(
+                            resolved.is_relative_to(skill_root),
+                            f"{md_file}: reference escapes its Skill directory: {destination}",
+                        )
+                        self.assertTrue(resolved.is_file(), f"{md_file}: missing reference: {destination}")
+
     def test_standalone_ingest_and_update_validators_match_the_canonical_copy(self):
         canonical = (ROOT / "skills" / "wiki-lint" / "scripts" / "validate.py").read_bytes()
         for name in ("wiki-ingest", "wiki-update"):

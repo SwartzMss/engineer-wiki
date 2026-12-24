@@ -1,5 +1,7 @@
 # Web 能力集成边界
 
+> **当前实现状态说明**：知识空间（含 Web 引导初始化 `KnowledgeBaseInitWizard`、Reader、搜索、图谱）、AI 工作台（Query / DeepQuery）、知识生产（Ingest / Update / Raw Revision 影响分析）、审核中心（Review / Approval / Publish / Rollback）以及系统管理台（`AdminConsole`）均已在 `apps/web` 上线。第 4.1 节中的 `runtime_root` 与 Web/Worker `--config` 仍为演进目标，当前运行数据落在 `<workspace_root>/runtime/`，详见 [部署与运维手册](../deployment.md)。
+
 ## 1. 结论
 
 Engineer Wiki Web 应成为整个产品的统一操作入口，覆盖所有面向用户的知识工作流，而不只是当前的 Reader、Search、Graph、Query 和 DeepQuery。

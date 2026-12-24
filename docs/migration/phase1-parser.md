@@ -1,5 +1,7 @@
 # Phase 1：Document Parser 内部化
 
+> **[历史迁移归档 — 已完成]** 本文记录早期三仓合并至 Monorepo 期间的迁移步骤与基线验收，仅供历史追溯；当前最新部署与架构请以根 `README.md`、`docs/architecture.md` 及 `docs/deployment.md` 为准。
+
 本次迁移将 `engineer-wiki-document` 的实现纳入 Monorepo，目标是消除后续 Web / Skills 对独立 Parser 仓库的代码依赖，同时保留现有消费者契约。
 
 ## 迁移映射
