@@ -39,12 +39,15 @@ def _check(
 
 def init_config_from_example(config_path: Path, example_path: Path) -> Path:
     """Create `config.yaml` from `config.example.yaml` without overwriting an existing file."""
-    if config_path.exists():
+    if config_path.exists() or config_path.is_symlink():
         raise FileExistsError(f"配置文件已存在，拒绝覆盖：{config_path}")
-    if not example_path.is_file():
+    if example_path.is_symlink() or not example_path.is_file():
         raise FileNotFoundError(f"找不到样例配置文件：{example_path}")
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(example_path, config_path)
+    data = example_path.read_bytes()
+    # Exclusive create closes the exists()/copy race and never follows a planted link.
+    with config_path.open("xb") as stream:
+        stream.write(data)
     return config_path
 
 
@@ -245,23 +248,58 @@ def run_doctor(
 
             snapshot_service = SnapshotService(store, settings.workspace_root)
             unimported_kbs: list[str] = []
+            quarantined_kbs: list[str] = []
+            corrupt_kbs: list[str] = []
+            invalid_kbs: list[str] = []
             for kb in config_result.config.knowledge_bases:
                 validation = validate_knowledge_base(kb, settings.workspace_root)
                 head = None
+                head_error = None
                 try:
                     head = snapshot_service.get_head(kb.knowledge_base_id)
-                except SnapshotError:
-                    head = None
-                if head is None:
+                except SnapshotError as error:
+                    head_error = error.code
+                if head_error is not None:
+                    corrupt_kbs.append(kb.knowledge_base_id)
+                elif head is None:
                     unimported_kbs.append(kb.knowledge_base_id)
+                elif head["status"] != "published":
+                    quarantined_kbs.append(kb.knowledge_base_id)
+                if validation.status != "ready":
+                    invalid_kbs.append(kb.knowledge_base_id)
                 kb_summaries.append({
                     "knowledge_base_id": kb.knowledge_base_id,
                     "display_name": kb.display_name,
                     "initialized": head is not None,
-                    "head_status": head["status"] if head is not None else "not_imported",
+                    "head_status": (
+                        "corrupt" if head_error is not None
+                        else head["status"] if head is not None else "not_imported"
+                    ),
+                    "head_error": head_error,
                     "raw_source_count": len(kb.raw_sources),
                     "validation_status": validation.status,
                 })
+            if corrupt_kbs:
+                checks.append(_check(
+                    "knowledge_base_heads", "error",
+                    f"有 {len(corrupt_kbs)} 个知识库的 Published Head 或 Artifact Store 损坏：{', '.join(corrupt_kbs)}",
+                    action="请停止服务并按备份恢复 runtime/state 与 runtime/artifacts，不要重新初始化覆盖。",
+                    details={"knowledge_bases": corrupt_kbs},
+                ))
+            if quarantined_kbs:
+                checks.append(_check(
+                    "knowledge_base_quarantine", "warn",
+                    f"有 {len(quarantined_kbs)} 个知识库处于隔离状态，普通读取已关闭：{', '.join(quarantined_kbs)}",
+                    action="请由 KB 管理员完成未分类内容的 Re-import 审核与发布。",
+                    details={"knowledge_bases": quarantined_kbs},
+                ))
+            if invalid_kbs:
+                checks.append(_check(
+                    "knowledge_base_config", "warn",
+                    f"有 {len(invalid_kbs)} 个知识库配置校验未通过：{', '.join(invalid_kbs)}",
+                    action="请在 Web 工作台「配置状态」或 config.yaml 中修正对应路径与 Raw Source。",
+                    details={"knowledge_bases": invalid_kbs},
+                ))
             if unimported_kbs:
                 checks.append(_check(
                     "knowledge_bases", "warn",

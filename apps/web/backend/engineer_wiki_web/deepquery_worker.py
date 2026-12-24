@@ -756,11 +756,17 @@ class DeepQueryWorker:
                     raise QueryFailure("已发布知识库的 DeepQuery Run 缺少固定 Visibility Manifest")
                 wiki_kb = kb
 
+            last_auth_check = time.monotonic()
+
             def authorized_checkpoint(*, force=False):
+                nonlocal last_auth_check
                 control.checkpoint(force=force)
-                self.verify_authorization(
-                    configured_kb, principal_id, authorized_source_ids, check_config=False
-                )
+                now = time.monotonic()
+                if force or now - last_auth_check >= 5.0:
+                    self.verify_authorization(
+                        configured_kb, principal_id, authorized_source_ids, check_config=False
+                    )
+                    last_auth_check = now
 
             authorized_checkpoint(force=True)
             control.progress("snapshotting", "正在固定本轮 Wiki 与授权 Raw Source 版本。")

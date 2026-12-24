@@ -13,6 +13,7 @@ import uuid
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
+from .markdown_footnotes import footnote_definitions
 from .models import KnowledgeBase
 from .deepquery_snapshot import RawSnapshotError, build_raw_catalog, cleanup_raw_snapshot
 from .snapshot_service import SnapshotError, SnapshotService, _json_digest
@@ -93,17 +94,7 @@ def _evidence_for_file(path: Path) -> list[dict]:
         lines = path.read_text(encoding="utf-8-sig").splitlines()
     except (OSError, UnicodeError):
         return []
-    definitions: dict[str, str] = {}
-    current_id: str | None = None
-    for line in lines:
-        definition = re.match(r"^\s{0,3}\[\^([^\]]+)\]:\s*(.*)$", line)
-        if definition:
-            current_id, body = definition.groups()
-            definitions[current_id] = body
-        elif current_id and (line.startswith("    ") or line.startswith("\t")):
-            definitions[current_id] += " " + line.strip()
-        else:
-            current_id = None
+    definitions, _ = footnote_definitions(lines)
 
     result = []
     allowed = {"source", "revision", "locator", "kind", "file_sha256", "parser_version"}

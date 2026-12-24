@@ -26,11 +26,13 @@ class CodeInvestigationSession:
     def __init__(self, store: CodeGraphStore, repo_root: Path | None = None):
         self.store = store
         self.source_revision = store.metadata()
-        self.repo_root = (
-            repo_root.expanduser().resolve(strict=True)
-            if repo_root is not None
-            else Path(self.source_revision.root_path).resolve()
-        )
+        # Never fall back to the process CWD: blob-built graphs have an empty root_path.
+        if repo_root is not None:
+            self.repo_root: Path | None = repo_root.expanduser().resolve(strict=True)
+        elif self.source_revision.root_path:
+            self.repo_root = Path(self.source_revision.root_path).resolve()
+        else:
+            self.repo_root = None
         self._trace: list[ToolTraceEntry] = []
 
     @property
@@ -136,6 +138,7 @@ class CodeInvestigationSession:
 
         visited: set[str] = {start_symbol_id}
         nodes: list[dict[str, Any]] = [root_sym]
+        node_files: dict[str, str] = {start_symbol_id: root_sym["file_path"]}
         edges: list[dict[str, Any]] = []
         locators: list[str] = [root_sym["locator"]]
         unresolved: list[str] = []
@@ -179,7 +182,7 @@ class CodeInvestigationSession:
                             "from": next_id,
                             "to": current_id,
                             "call_site_locator": edge["locator"],
-                            "cross_file": edge["caller_file"] != root_sym["file_path"],
+                            "cross_file": edge["caller_file"] != node_files.get(current_id),
                         }
                     )
                     locators.append(edge["locator"])
@@ -188,6 +191,7 @@ class CodeInvestigationSession:
                         sym = self.store.get_symbol(next_id)
                         if sym:
                             nodes.append(sym)
+                            node_files[next_id] = sym["file_path"]
                             locators.append(sym["locator"])
                             queue.append((next_id, depth + 1))
 
@@ -243,6 +247,8 @@ class CodeInvestigationSession:
             raise ValueError(f"单次读取行数不能超过 {MAX_SOURCE_READ_LINES} 行")
         if "\\" in file_path or file_path.startswith("/") or ".." in Path(file_path).parts:
             raise ValueError("源码路径必须为安全的仓库内相对路径")
+        if self.repo_root is None:
+            raise FileNotFoundError("当前 Code Graph 未绑定可读取的仓库根目录")
 
         target = (self.repo_root / file_path).resolve()
         if not target.is_relative_to(self.repo_root) or target.is_symlink() or not target.is_file():

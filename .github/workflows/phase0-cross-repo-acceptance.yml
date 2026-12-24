@@ -4,18 +4,12 @@ on:
   push:
     paths:
       - ".github/workflows/phase0-cross-repo-acceptance.yml"
-      - "apps/web/**"
-      - "packages/wiki-skills/**"
-      - "packages/wiki-document/**"
-      - "tests/**"
+      - "tests/integration/test_phase0_acceptance.py"
       - "docs/migration/**"
   pull_request:
     paths:
       - ".github/workflows/phase0-cross-repo-acceptance.yml"
-      - "apps/web/**"
-      - "packages/wiki-skills/**"
-      - "packages/wiki-document/**"
-      - "tests/**"
+      - "tests/integration/test_phase0_acceptance.py"
       - "docs/migration/**"
   workflow_dispatch:
 

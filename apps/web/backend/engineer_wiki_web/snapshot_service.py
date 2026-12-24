@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from pydantic import BaseModel, ConfigDict, Field
 from .authorization import AuthorizationStore, Principal
+from .markdown_footnotes import footnote_definitions
 from .paths import PathPolicyError, is_mount_point, resolve_workspace_path
 from .run_store import IdempotencyConflict, RunStore, _timestamp
 
@@ -295,17 +296,7 @@ class SnapshotService:
             lines = markdown_path.read_text(encoding="utf-8-sig").splitlines()
         except (OSError, UnicodeError):
             return {}
-        definitions: dict[str, str] = {}
-        current_id: str | None = None
-        for line in lines:
-            definition = re.match(r"^\s{0,3}\[\^([^\]]+)\]:\s*(.*)$", line)
-            if definition:
-                current_id, body = definition.groups()
-                definitions[current_id] = body
-            elif current_id and (line.startswith("    ") or line.startswith("\t")):
-                definitions[current_id] += " " + line.strip()
-            else:
-                current_id = None
+        definitions, _ = footnote_definitions(lines)
         sources: dict[str, dict[str, set[str]]] = {}
         for body in definitions.values():
             if not re.search(r"\b(?:source|revision|locator)\s*=", body):

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
+from urllib.parse import quote_from_bytes
 
 AdapterKind = Literal["git", "filesystem"]
 ResolutionStatus = Literal["resolved", "unresolved"]
@@ -25,7 +26,9 @@ class SourceRevision:
 
     def format_locator(self, rel_path: str, start_line: int, end_line: int) -> str:
         prefix = "git.line_range" if self.adapter == "git" else "filesystem.line_range"
-        return f"{prefix}({rel_path}#L{start_line}-L{end_line})"
+        # Canonical RFC 3986 encoding matches wiki-lint validate.py Locator rules.
+        encoded = quote_from_bytes(rel_path.encode("utf-8"), safe="/-._~")
+        return f"{prefix}({encoded}#L{start_line}-L{end_line})"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

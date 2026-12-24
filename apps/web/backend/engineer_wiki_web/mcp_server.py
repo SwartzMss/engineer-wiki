@@ -30,6 +30,7 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Iterator, TextIO
+from urllib.parse import quote_from_bytes
 
 from pydantic import ValidationError
 
@@ -63,6 +64,11 @@ from .source_impact import SourceImpactError, analyze_raw_revision_impact
 SERVER_NAME = "engineer-wiki-mcp"
 SERVER_VERSION = "0.1.0"
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
+
+
+def _locator_path(rel_path: str) -> str:
+    """Canonical RFC 3986 Locator path, identical to wiki-lint validate.py."""
+    return quote_from_bytes(rel_path.encode("utf-8"), safe="/-._~")
 ENV_MCP_PRINCIPAL = "ENGINEER_WIKI_MCP_PRINCIPAL"
 ENV_MCP_CONFIG = "ENGINEER_WIKI_CONFIG"
 
@@ -792,7 +798,7 @@ class EngineerWikiMcpServer:
                         "block_kind": block.get("kind"),
                         "text": block_text,
                         "truncated": truncated,
-                        "evidence_locator": f"document.block({rel_path}#{locator})",
+                        "evidence_locator": f"document.block({_locator_path(rel_path)}#{locator})",
                     }
                 preview_blocks = []
                 total_bytes = 0
@@ -854,7 +860,8 @@ class EngineerWikiMcpServer:
                     "truncated": False,
                     "lines": [],
                     "numbered_excerpt": "",
-                    "evidence_locator": f"{source_catalog.adapter}.file({rel_path})",
+                    # No line can be cited; never emit an unsupported `{adapter}.file(...)` Locator.
+                    "evidence_locator": None,
                 }
 
             start = line_start if line_start is not None else 1
@@ -905,7 +912,7 @@ class EngineerWikiMcpServer:
                 "truncated": truncated,
                 "lines": bounded_lines,
                 "numbered_excerpt": "\n".join(numbered),
-                "evidence_locator": f"{source_catalog.adapter}.line_range({rel_path}#L{start}-L{actual_end})",
+                "evidence_locator": f"{source_catalog.adapter}.line_range({_locator_path(rel_path)}#L{start}-L{actual_end})",
             }
 
     def _tool_raw_impact(self, args: dict[str, Any], store: RunStore, principal: Principal) -> dict[str, Any]:
@@ -994,7 +1001,7 @@ class EngineerWikiMcpServer:
             negotiated = (
                 client_version
                 if isinstance(client_version, str) and client_version in SUPPORTED_PROTOCOL_VERSIONS
-                else SUPPORTED_PROTOCOL_VERSIONS[-1]
+                else SUPPORTED_PROTOCOL_VERSIONS[0]
             )
             return self._jsonrpc_result(req_id, {
                 "protocolVersion": negotiated,

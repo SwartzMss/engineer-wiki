@@ -5,10 +5,12 @@ on:
     paths:
       - ".github/workflows/wiki-document.yml"
       - "packages/wiki-document/**"
+      - "tests/fixtures/engineering-wiki-sample/**"
   pull_request:
     paths:
       - ".github/workflows/wiki-document.yml"
       - "packages/wiki-document/**"
+      - "tests/fixtures/engineering-wiki-sample/**"
   workflow_dispatch:
 
 permissions:
@@ -34,7 +36,6 @@ jobs:
       - name: Run tests
         run: python -m pytest packages/wiki-document/tests -v
       - name: Verify offline wheelhouse installation
-        if: matrix.python-version != '3.12'
         run: python packages/wiki-document/scripts/verify_offline_install.py
 
   offline-bundle:

@@ -1093,6 +1093,8 @@ class ProductionWorker:
             raise
         except Exception as error:
             logger.warning("Candidate %s AI Review 未完成：%s", intent["candidate_id"], type(error).__name__)
+            review["summary"] = f"独立 AI Review 执行失败（{type(error).__name__}），人工审核时需重点复核。"
+            review["limitation"] = f"独立 AI Review 未成功完成（{type(error).__name__}）。"
 
         bindings = {
             "base_snapshot_id": intent["base_snapshot_id"],
@@ -1456,11 +1458,11 @@ class ProductionWorker:
                 dependency_manifest_id=frozen["dependency_manifest"]["dependency_manifest_id"],
                 visibility_manifest_id=frozen["visibility_manifest"]["visibility_manifest_id"],
             )
+            frozen_intent = self.jobs.get_frozen_intent(intent["intent_id"])
+            if frozen_intent is None:
+                raise RunStateConflict("冻结后的 Intent 不再处于 FROZEN 状态。", "FREEZE_INTENT_STALE")
             finalized = self._finalize_intent(
-                next(
-                    item for item in self.jobs.list_frozen_intents(limit=100)
-                    if item["intent_id"] == intent["intent_id"]
-                ),
+                frozen_intent,
                 checkpoint=control.checkpoint,
                 process_callbacks=self._process_callbacks(control),
             )
@@ -1496,13 +1498,6 @@ class ProductionWorker:
                         "Worker 已失去取消确认 Lease；必须由 Supervisor 独立停止进程树。"
                     )
                 return current
-        except HostStopUnconfirmed:
-            # Never acknowledge cancellation or delete the workspace while an ACP
-            # process tree may still be alive. Exit so the independent Supervisor
-            # can stop and verify the OS process tree.
-            stopped = False
-            self.close()
-            raise
         except Exception as error:
             if isinstance(error, (AcpFailure, SessionPersistenceError, ProductionFailure, RawSnapshotError, SnapshotError)):
                 message = str(error)

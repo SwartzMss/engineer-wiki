@@ -508,7 +508,7 @@ class Validator:
             match = re.fullmatch(r"filesystem\.line_range\((.+)#L([1-9][0-9]*)(?:-L([1-9][0-9]*))?\)", locator)
         elif locator.startswith("document.block("):
             expected_adapter = None
-            match = re.fullmatch(r"document\.block\((.+)#(paragraph:[1-9][0-9]*|table:[1-9][0-9]*/row:[1-9][0-9]*/cell:[1-9][0-9]*|section:[1-9][0-9]*/(?:header|footer)/paragraph:[1-9][0-9]*)\)", locator)
+            match = re.fullmatch(r"document\.block\((.+)#(paragraph:[1-9][0-9]*|table:[1-9][0-9]*/row:[1-9][0-9]*/cell:[1-9][0-9]*|section:[1-9][0-9]*/(?:header|footer)/(?:paragraph:[1-9][0-9]*|table:[1-9][0-9]*/row:[1-9][0-9]*/cell:[1-9][0-9]*))\)", locator)
             if "file_sha256" not in fields or "parser_version" not in fields:
                 self.add("error", "DOCX_EVIDENCE_METADATA_MISSING", relative, f"第 {line_number} 行 DOCX Evidence 必须包含 file_sha256 和 parser_version")
                 return
@@ -524,7 +524,7 @@ class Validator:
         encoded_path = match.group(1)
         try:
             decoded = self._decode_url_component(encoded_path)
-            if not decoded or decoded.startswith("/"):
+            if not decoded or decoded.startswith("/") or "\\" in decoded or "\x00" in decoded:
                 raise ValueError("Locator 路径必须是非空 POSIX 相对路径")
             if any(part in {"", ".", ".."} for part in decoded.split("/")):
                 raise ValueError("Locator 路径不能包含空段、. 或 ..")

@@ -994,8 +994,9 @@ def auth_session(request: Request) -> Response:
         raise _run_store_http_error(error) from error
     if user is None:
         response = JSONResponse({"authenticated": False}, headers={"Cache-Control": "no-store"})
-        response.delete_cookie(cookie_name, path="/")
-        response.delete_cookie(csrf_cookie_name, path="/")
+        secure = cookie_name == _AUTH_COOKIE
+        response.delete_cookie(cookie_name, path="/", secure=secure, httponly=True, samesite="lax")
+        response.delete_cookie(csrf_cookie_name, path="/", secure=secure, samesite="strict")
         return response
     csrf_token = request.cookies.get(csrf_cookie_name) or secrets.token_urlsafe(32)
     response = JSONResponse(
@@ -1990,6 +1991,15 @@ def list_knowledge_base_releases(
 ) -> dict:
     settings, knowledge_base = _load_configured_knowledge_base(knowledge_base_id)
     _require_kb_permission(principal, knowledge_base_id, "kb.read")
+    acl = _authorization_store()
+    is_privileged = (
+        principal.is_system_admin
+        or acl.has_kb_permission(principal, knowledge_base_id, "kb.publish")
+        or acl.has_kb_permission(principal, knowledge_base_id, "kb.review")
+    )
+    if not is_privileged:
+        # Plain readers must satisfy published visibility isolation before inspecting release history.
+        _load_reader_knowledge_base(knowledge_base_id, principal)
     try:
         service = PublicationService(
             _load_run_store(settings), settings.workspace_root, knowledge_base,
@@ -2376,12 +2386,23 @@ def list_deepquery_sessions(
         sessions = store.list_deepquery_sessions(
             knowledge_base_id, owner_id=principal.principal_id
         )
+        visible_sessions = []
+        denied_error: HTTPException | None = None
         for summary in sessions:
             session = store.get_deepquery_session(
                 knowledge_base_id, summary["session_id"], owner_id=principal.principal_id
             )
-            _require_deepquery_session_access(principal, store, session)
-        return {"sessions": sessions}
+            try:
+                _require_deepquery_session_access(principal, store, session)
+            except HTTPException as error:
+                if error.status_code == 403:
+                    denied_error = denied_error or error
+                    continue
+                raise
+            visible_sessions.append(summary)
+        if not visible_sessions and denied_error is not None:
+            raise denied_error
+        return {"sessions": visible_sessions}
     except (RunStoreError, OSError, sqlite3.Error) as error:
         raise _run_store_http_error(error) from error
 
@@ -2798,14 +2819,31 @@ def serve_built_frontend(full_path: str):
     """Serve prebuilt frontend/dist when launched in single-port `--serve-dist` mode."""
     if os.environ.get("ENGINEER_WIKI_SERVE_DIST") != "1":
         raise HTTPException(status_code=404, detail="Not Found")
-    if full_path == "api" or full_path.startswith("api/"):
+    if "\x00" in full_path or full_path == "api" or full_path.startswith("api/"):
         raise HTTPException(status_code=404, detail="Not Found")
-    dist_root = (Path(__file__).resolve().parents[2] / "frontend" / "dist").resolve()
+    try:
+        dist_root = (Path(__file__).resolve().parents[2] / "frontend" / "dist").resolve(strict=True)
+    except OSError:
+        raise HTTPException(status_code=404, detail="Not Found")
     index_html = dist_root / "index.html"
-    if not index_html.is_file():
+    if index_html.is_symlink() or not index_html.is_file():
         raise HTTPException(status_code=404, detail="Not Found")
     if full_path:
-        candidate = (dist_root / full_path).resolve()
-        if candidate.is_relative_to(dist_root) and candidate.is_file():
-            return FileResponse(candidate)
-    return FileResponse(index_html)
+        try:
+            raw_candidate = dist_root / full_path
+            if not raw_candidate.is_symlink():
+                candidate = raw_candidate.resolve(strict=True)
+                if candidate.is_relative_to(dist_root) and candidate.is_file():
+                    return FileResponse(
+                        candidate,
+                        headers={"X-Content-Type-Options": "nosniff"},
+                    )
+        except (OSError, ValueError):
+            pass
+    return FileResponse(
+        index_html,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-cache",
+        },
+    )

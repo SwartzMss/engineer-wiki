@@ -11,6 +11,8 @@ on:
       - "apps/web/**"
       - "packages/wiki-document/**"
       - "packages/wiki-code-intel/**"
+      - "packages/wiki-skills/**"
+      - "tests/fixtures/engineering-wiki-sample/**"
   pull_request:
     paths:
       - "README.md"
@@ -20,6 +22,8 @@ on:
       - "apps/web/**"
       - "packages/wiki-document/**"
       - "packages/wiki-code-intel/**"
+      - "packages/wiki-skills/**"
+      - "tests/fixtures/engineering-wiki-sample/**"
   workflow_dispatch:
 
 permissions:
@@ -45,6 +49,8 @@ jobs:
             packages/wiki-code-intel/pyproject.toml
       - name: Install Web and shared Parser
         run: python apps/web/scripts/install.py --dev
+      - name: Run code-intel package tests
+        run: python -m pytest -q packages/wiki-code-intel/tests
       - name: Run backend tests
         run: python -m pytest -q apps/web/backend/tests
 

@@ -18,6 +18,7 @@ from .deepquery_snapshot import (
     build_raw_catalog,
     cleanup_raw_snapshot,
 )
+from .markdown_footnotes import fenced_line_mask, footnote_definitions
 from .models import KnowledgeBase
 from .production_verification import _parse_locator
 from .publication_service import PublicationService
@@ -78,17 +79,7 @@ def _page_evidence_metadata(markdown_path: Path) -> dict[tuple[str, str, str], d
     except (OSError, UnicodeError):
         return {}
 
-    definitions: dict[str, str] = {}
-    current_id: str | None = None
-    for line in lines:
-        definition = re.match(r"^\s{0,3}\[\^([^\]]+)\]:\s*(.*)$", line)
-        if definition:
-            current_id, body = definition.groups()
-            definitions[current_id] = body
-        elif current_id and (line.startswith("    ") or line.startswith("\t")):
-            definitions[current_id] += " " + line.strip()
-        else:
-            current_id = None
+    definitions, _ = footnote_definitions(lines)
 
     result: dict[tuple[str, str, str], dict[str, str]] = {}
     for body in definitions.values():
@@ -113,22 +104,13 @@ def _statement_paragraph(markdown_path: Path, footnote_id: str | None) -> str | 
     except (OSError, UnicodeError):
         return None
 
-    definition_lines: set[int] = set()
-    current_id: str | None = None
-    for index, line in enumerate(lines):
-        definition = re.match(r"^\s{0,3}\[\^([^\]]+)\]:\s*(.*)$", line)
-        if definition:
-            current_id = definition.group(1)
-            definition_lines.add(index)
-        elif current_id and (line.startswith("    ") or line.startswith("\t")):
-            definition_lines.add(index)
-        else:
-            current_id = None
+    _, definition_lines = footnote_definitions(lines)
+    fenced = fenced_line_mask(lines)
 
     marker = re.compile(r"\[\^" + re.escape(footnote_id) + r"\]")
     excerpts: list[str] = []
     for index, line in enumerate(lines):
-        if index in definition_lines or not marker.search(line):
+        if index in definition_lines or fenced[index] or not marker.search(line):
             continue
         start = end = index
         while start > 0:

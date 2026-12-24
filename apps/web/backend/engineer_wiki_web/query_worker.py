@@ -309,9 +309,15 @@ class QueryWorker:
             kb = KnowledgeBase.model_validate(config)
             self.verify_authorization(kb, principal_id, chat)
 
+            last_auth_check = time.monotonic()
+
             def authorized_checkpoint(*, force=False):
+                nonlocal last_auth_check
                 control.checkpoint(force=force)
-                self.verify_authorization(kb, principal_id, chat)
+                now = time.monotonic()
+                if force or now - last_auth_check >= 5.0:
+                    self.verify_authorization(kb, principal_id, chat)
+                    last_auth_check = now
 
             snapshot_kb = kb
             snapshot_service = SnapshotService(self.store, self.root)
@@ -345,9 +351,17 @@ class QueryWorker:
                     request["input"]["question"],
                     require_skills=bool(getattr(self.host, "require_skills", True)),
                 )
+                def safe_preview(preview: str) -> None:
+                    try:
+                        self.store.update_chat_preview(run_id, self.worker_id, preview)
+                    except RunStateConflict:
+                        # A concurrent cancel/interrupt may transition the run while a
+                        # streaming chunk arrives; let authorized_checkpoint raise QueryCancelled.
+                        pass
+
                 raw, session_id = self.host.execute_chat(
                     view, prompt, authorized_checkpoint, chat["expected_session"],
-                    lambda preview: self.store.update_chat_preview(run_id, self.worker_id, preview))
+                    safe_preview)
                 if (not isinstance(session_id, str) or not session_id
                         or (chat["expected_session"] and session_id != chat["expected_session"])):
                     raise QueryFailure("ACP Session ID 不一致，无法继续会话")
