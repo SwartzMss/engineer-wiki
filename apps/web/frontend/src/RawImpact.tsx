@@ -69,6 +69,7 @@ function jobStatusLabel(status: string): string {
     running: '生产中',
     validating: '核验中',
     freezing: '冻结中',
+    cancel_requested: '正在取消',
     delivered: '已交付候选',
     interrupted: '中断待恢复',
     failed: '失败',

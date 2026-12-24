@@ -262,6 +262,15 @@ export default function ReviewCenter({ knowledgeBaseId }: { knowledgeBaseId: str
     void fetchReviewCandidate(selectedId, controller.signal)
       .then(result => {
         if (controller.signal.aborted) return;
+        if (result.candidate.knowledge_base_id !== knowledgeBaseId) {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('candidate');
+          url.searchParams.delete('path');
+          window.history.replaceState(window.history.state, '', url);
+          setSelectedId(null);
+          setDetail(null);
+          return;
+        }
         setDetail(result);
         setCandidates(current => current.some(item => item.candidate_id === result.candidate.candidate_id)
           ? current : [result.candidate, ...current]);
@@ -295,7 +304,7 @@ export default function ReviewCenter({ knowledgeBaseId }: { knowledgeBaseId: str
 
   useEffect(() => {
     if (!reworkJob || reworkJobSourceCandidateId !== selectedId || !reworkJob.runner_available
-      || ['delivered', 'failed', 'cancelled'].includes(reworkJob.status)) return;
+      || ['delivered', 'failed', 'cancelled', 'interrupted'].includes(reworkJob.status)) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -312,6 +321,10 @@ export default function ReviewCenter({ knowledgeBaseId }: { knowledgeBaseId: str
             setNotice('新 Candidate 已交付并进入待审核：' + shortId(nextCandidate.candidate_id, 22));
             setFilter('all');
             setSelectedId(nextCandidate.candidate_id);
+            const url = new URL(window.location.href);
+            url.searchParams.set('candidate', nextCandidate.candidate_id);
+            url.searchParams.delete('path');
+            window.history.replaceState(window.history.state, '', url);
             setReworkJob(null);
             setReworkJobSourceCandidateId(null);
             return;
@@ -319,7 +332,7 @@ export default function ReviewCenter({ knowledgeBaseId }: { knowledgeBaseId: str
           setActionError('生产任务已交付，但候选列表暂未返回该 Candidate。请刷新审核数据重试。');
           return;
         }
-        if (updated.status === 'failed' || updated.status === 'cancelled') {
+        if (updated.status === 'failed' || updated.status === 'cancelled' || updated.status === 'interrupted') {
           setActionError(updated.active_attempt?.error_message
             ?? '重新生产任务' + statusLabel(updated.status) + '。');
           return;

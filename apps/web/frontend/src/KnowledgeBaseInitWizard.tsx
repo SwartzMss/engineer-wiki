@@ -169,16 +169,26 @@ export default function KnowledgeBaseInitWizard({
   }
 
   if (result) {
+    const quarantined = result.status === 'quarantined' || result.visibility_mode === 'quarantined';
     return (
       <section className="init-wizard init-wizard--success" aria-live="polite">
         <div className="init-wizard-header">
           <div>
-            <span className="init-wizard-eyebrow"><CheckCircle2 size={14} aria-hidden="true" /> 初始化完成</span>
-            <h2>{preview?.display_name ?? knowledgeBaseId} 已建立正式快照</h2>
+            <span className="init-wizard-eyebrow">
+              {quarantined
+                ? <><AlertTriangle size={14} aria-hidden="true" /> 快照已冻结（隔离状态）</>
+                : <><CheckCircle2 size={14} aria-hidden="true" /> 初始化完成</>}
+            </span>
+            <h2>
+              {preview?.display_name ?? knowledgeBaseId}
+              {quarantined ? ' 已冻结但处于隔离状态（quarantined）' : ' 已建立正式快照'}
+            </h2>
           </div>
         </div>
         <p className="init-wizard-lead">
-          已完成确定性校验、检索索引与图谱预构建，并冻结为 Release #{result.release_sequence}。
+          {quarantined
+            ? `Release #${result.release_sequence} 包含未分类文件，当前处于隔离状态，普通读者暂不可访问；请补齐文件分类或权限后重新导入。`
+            : `已完成确定性校验、检索索引与图谱预构建，并冻结为 Release #${result.release_sequence}。`}
         </p>
         <dl className="init-wizard-meta">
           <div><dt>初始化模式</dt><dd>{result.mode === 'scaffold' ? '全新基线初始化（scaffold）' : '导入已有目录（existing）'}</dd></div>

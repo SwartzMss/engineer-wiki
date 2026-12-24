@@ -108,18 +108,27 @@ function MarkdownContent({
   pages,
   knowledgeBaseId,
   onNavigate,
+  onScrollToAnchor,
 }: {
   page: WikiPage;
   pages: WikiPageSummary[];
   knowledgeBaseId: string;
   onNavigate: (pageId: string) => void;
+  onScrollToAnchor: (anchorId: string) => void;
 }) {
   const pagesByPath = useMemo(() => new Map(pages.map((item) => [item.path, item])), [pages]);
   const components: Components = {
     a: ({ href, children }) => {
       if (!href) return <span>{children}</span>;
-      if (href.startsWith('#')) return <a href={href}>{children}</a>;
-      if (/^(https?:|mailto:|\/\/)/i.test(href)) {
+      if (href.startsWith('#')) {
+        const anchorId = href.slice(1);
+        const handleAnchorClick = (event: MouseEvent<HTMLAnchorElement>) => {
+          event.preventDefault();
+          if (anchorId) onScrollToAnchor(anchorId);
+        };
+        return <a href={href} onClick={handleAnchorClick}>{children}</a>;
+      }
+      if (/^(https?:\/\/|mailto:)/i.test(href)) {
         return <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
       }
       const target = resolveWikiTarget(href, page.path, pagesByPath);
@@ -242,11 +251,12 @@ export default function ReaderView({ knowledgeBaseId, onOpenProduction, onOpenAd
       snapshot.snapshot_id, snapshot.visibility_manifest_id,
     )
       .then((result) => {
+        if (controller.signal.aborted) return;
         if (snapshot && (
           result.snapshot_id !== snapshot.snapshot_id
           || result.visibility_manifest_id !== snapshot.visibility_manifest_id
         )) {
-          setPageError('Wiki 快照 已变化，正在刷新快照…');
+          setPageError('Wiki 快照已变化，正在刷新快照…');
           void loadSnapshot();
           return;
         }
@@ -254,6 +264,11 @@ export default function ReaderView({ knowledgeBaseId, onOpenProduction, onOpenAd
       })
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === 'AbortError') return;
+        if (error instanceof ApiError && error.code === 'snapshot_changed') {
+          setPageError('Wiki 快照已变化，正在刷新快照…');
+          void loadSnapshot();
+          return;
+        }
         setPageError(error instanceof Error ? error.message : '无法读取 Wiki 页面');
       })
       .finally(() => {
@@ -293,16 +308,35 @@ export default function ReaderView({ knowledgeBaseId, onOpenProduction, onOpenAd
     window.history.replaceState(null, '', url);
   }
 
+  function scrollToAnchor(anchorId: string) {
+    const dialog = articleDialog.current;
+    if (!dialog) return;
+    let decoded = anchorId;
+    try {
+      decoded = decodeURIComponent(anchorId);
+    } catch {
+      // Keep raw fragment if percent-decoding fails.
+    }
+    const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(decoded)
+      : decoded.replace(/([^\w-])/g, '\\$1');
+    const target = dialog.querySelector('#' + escaped)
+      ?? dialog.querySelector(`[name="${escaped}"]`);
+    target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
   return (
     <>
       <main className={`workspace-content${snapshotErrorCode === 'KB_NOT_IMPORTED' ? '' : ' workspace-content--chat'}`}>
-        <header className="workspace-panel-heading workspace-page-heading conversation-heading">
-          <h1 id="conversation-heading">对话</h1>
-          <button className="icon-button" type="button" onClick={() => void loadSnapshot()}
-            disabled={snapshotLoading} title="更新快照" aria-label="重新验证快照">
-            <RefreshCw size={16} aria-hidden="true" className={snapshotLoading ? 'spin' : ''} />
-          </button>
-        </header>
+        {snapshotErrorCode !== 'KB_NOT_IMPORTED' && (
+          <header className="workspace-panel-heading workspace-page-heading conversation-heading">
+            <h1 id="conversation-heading">对话</h1>
+            <button className="icon-button" type="button" onClick={() => void loadSnapshot()}
+              disabled={snapshotLoading} title="更新快照" aria-label="重新验证快照">
+              <RefreshCw size={16} aria-hidden="true" className={snapshotLoading ? 'spin' : ''} />
+            </button>
+          </header>
+        )}
         {snapshotErrorCode === 'KB_NOT_IMPORTED' ? (
           <KnowledgeBaseInitWizard
             knowledgeBaseId={knowledgeBaseId}
@@ -337,7 +371,13 @@ export default function ReaderView({ knowledgeBaseId, onOpenProduction, onOpenAd
                 </aside>
               )}
               {page.markdown.trimStart().split(/\r?\n/, 1)[0]?.trimEnd() !== '# ' + page.title && <h1>{page.title}</h1>}
-              <MarkdownContent page={page} pages={snapshot.pages} knowledgeBaseId={knowledgeBaseId} onNavigate={handleNavigate} />
+              <MarkdownContent
+                page={page}
+                pages={snapshot.pages}
+                knowledgeBaseId={knowledgeBaseId}
+                onNavigate={handleNavigate}
+                onScrollToAnchor={scrollToAnchor}
+              />
             </article>
           )}
         </dialog>

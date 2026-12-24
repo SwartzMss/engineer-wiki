@@ -87,6 +87,9 @@ def _read_candidate(home: Path, relative_root: str, scope: str, name: str) -> di
         return {"scope": scope, "valid": False, "reason": str(error)[:160]}
 
 
+from .agent_runtime import RuntimeConfigError, get_runtime
+
+
 def discover_skills(home: Path | None = None) -> dict[str, Any]:
     """Inspect the current user's global TRAE Skill directories.
 
@@ -94,6 +97,13 @@ def discover_skills(home: Path | None = None) -> dict[str, Any]:
     API for proving that the Agent has loaded or invoked a particular Skill.
     """
     home = (home or Path.home()).resolve()
+    try:
+        runtime_spec = get_runtime()
+        runtime_id = runtime_spec.runtime_id
+        require_skills = runtime_spec.require_skills
+    except RuntimeConfigError:
+        runtime_id = "trae-acp"
+        require_skills = True
     results = []
     for name in SKILL_NAMES:
         candidates = [
@@ -127,10 +137,15 @@ def discover_skills(home: Path | None = None) -> dict[str, Any]:
         })
 
     return {
-        "runtime": "trae-acp",
+        "runtime": runtime_id,
+        "require_skills": require_skills,
         "agent_load_state": "unknown",
         "skills": results,
-        "note": "仅检查当前用户级 Skill 文件及其 Frontmatter；不代表 TRAE ACP 已加载或实际调用该 Skill。",
+        "note": (
+            "仅检查当前用户级 Skill 文件及其 Frontmatter；不代表 TRAE ACP 已加载或实际调用该 Skill。"
+            if require_skills
+            else f"当前运行时 `{runtime_id}` 不依赖全局 TRAE Skills 目录。"
+        ),
     }
 
 
@@ -151,6 +166,9 @@ def _skill_tree_fingerprint(skill_dir: Path) -> str:
     file_count = 0
     for path in entries:
         relative = path.relative_to(skill_dir).as_posix()
+        rel_parts = path.relative_to(skill_dir).parts
+        if "__pycache__" in rel_parts or path.suffix in {".pyc", ".pyo"}:
+            continue
         info = path.lstat()
         attributes = getattr(info, "st_file_attributes", 0)
         reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)

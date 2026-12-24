@@ -12,6 +12,7 @@ async function fixture(page, {
   richImpact = false,
   unimported = false,
   admin = false,
+  nonTraeRuntime = false,
 } = {}) {
   const candidateId = 'candidate_' + '1'.repeat(32);
   const approvalId = 'approval_' + '2'.repeat(32);
@@ -169,12 +170,19 @@ async function fixture(page, {
       state.authenticated = false;
       return send({ authenticated: false });
     }
+    if (path === '/api/v1/auth/principal') return send({
+      principal: { principal_id: 'principal_' + 'a'.repeat(32) },
+      knowledge_base_id: url.searchParams.get('knowledge_base_id'),
+      roles: state.admin ? ['admin'] : ['reader'],
+    });
     if (path === '/api/v1/session') return send({ status: 'ready' });
     if (path === '/api/v1/skills') return send({
-      runtime: 'trae-acp', agent_load_state: 'unknown',
+      runtime: nonTraeRuntime ? 'claude-acp' : 'trae-acp',
+      require_skills: !nonTraeRuntime,
+      agent_load_state: 'unknown',
       skills: [
-        { name: 'wiki-query', status: 'available', installed: true, scopes: ['trae-cn-global'],
-          fingerprint: 'a'.repeat(64), description: '只在 Wiki 中查询', message: '已发现' },
+        { name: 'wiki-query', status: nonTraeRuntime ? 'missing' : 'available', installed: !nonTraeRuntime, scopes: nonTraeRuntime ? [] : ['trae-cn-global'],
+          fingerprint: nonTraeRuntime ? null : 'a'.repeat(64), description: '只在 Wiki 中查询', message: nonTraeRuntime ? '未安装' : '已发现' },
         { name: 'wiki-deepquery', status: 'missing', installed: false, scopes: [],
           fingerprint: null, description: null, message: '未安装' },
       ],
@@ -539,6 +547,16 @@ async function fixture(page, {
       });
       return route.fulfill({ status: 201, json: { user: created } });
     }
+    if (path.startsWith('/api/v1/admin/users/') && path.endsWith('/password-reset') && method === 'POST') {
+      const targetId = path.split('/').at(-2);
+      const user = state.adminUsers.find(u => u.user_id === targetId) ?? state.adminUsers[0];
+      state.adminAuditEvents.unshift({
+        event_id: 'audit_pw_reset', actor_principal_id: 'principal_' + 'a'.repeat(32),
+        action: 'user.password_reset', target_type: 'user', target_id: targetId,
+        outcome: 'changed', reason: route.request().postDataJSON().reason, created_at: '2026-12-24T10:02:00Z',
+      });
+      return send({ user, sessions_revoked: true });
+    }
     if (path === '/api/v1/admin/audit-events' && method === 'GET') {
       return send({ events: state.adminAuditEvents });
     }
@@ -673,7 +691,7 @@ async function fixture(page, {
         ...item, knowledge_base_id: kb, snapshot_id: state.snapshot,
         markdown: item === overview
           ? '# 演示总览\n\n这里是演示入口。[阅读核心模块](modules/core.md)'
-          : '# 核心模块\n\n启动流程：初始化后开始处理任务。\n\n![模块图](../assets/core.png)\n\n~~~mermaid\nflowchart TD\n  A[初始化] --> B[处理任务]\n~~~',
+          : '# 核心模块\n\n启动流程：初始化后开始处理任务。[^fn1]\n\n![模块图](../assets/core.png)\n\n~~~mermaid\nflowchart TD\n  A[初始化] --> B[处理任务]\n~~~\n\n[^fn1]: source=source-code; revision=' + 'd'.repeat(40) + '; locator=git.line_range(src/startup.c#L1-L2)',
       });
     }
     if (path === base + '/graph' || path === base + '/search') {
@@ -1276,4 +1294,33 @@ test('System admin console manages raw.read grants, users, and runtime status', 
   await page.getByRole('button', { name: '创建账号' }).click();
   await expect(page.locator('.admin-console')).toContainText('@alice.dev');
   await expect(page.locator('.admin-audit-table')).toContainText('user.create');
+
+  // Verify inline password reset works and is recorded in the audit table.
+  await page.getByRole('button', { name: '重置 alice.dev 密码' }).click();
+  await page.getByLabel('alice.dev 新密码').fill('brand new secure passphrase');
+  await page.getByRole('button', { name: '确认重置' }).click();
+  await expect(page.locator('.admin-audit-table')).toContainText('user.password_reset');
+});
+
+test('Reader GFM footnote anchor stays inside modal and non-TRAE runtime can send Wiki Query', async ({ page }) => {
+  const state = await fixture(page, { nonTraeRuntime: true });
+  await page.goto('/#page=core');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading', { name: '核心模块' })).toBeVisible();
+
+  // Clicking a GFM footnote anchor must NOT close the article dialog.
+  const footnoteRef = dialog.locator('a[href^="#user-content-fn"]').first();
+  await expect(footnoteRef).toBeVisible();
+  await footnoteRef.click();
+  await expect(dialog).toBeVisible();
+  await expect(page).toHaveURL(/#page=core$/);
+
+  await page.getByRole('button', { name: '关闭正文' }).click();
+  // Even though wiki-query TRAE skill is missing, non-TRAE runtime (`require_skills: false`) stays enabled.
+  const input = page.getByLabel('问题', { exact: true });
+  await input.fill('非 TRAE 运行时测试问题');
+  const send = page.getByRole('button', { name: '发送', exact: true });
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expect.poll(() => state.runs.length).toBe(1);
 });

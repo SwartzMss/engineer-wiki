@@ -139,10 +139,14 @@ def test_launch_supports_api_port_skip_probe_and_serve_dist_without_node(
     monkeypatch.setattr(launch, "_web_ready", lambda url: url == "http://127.0.0.1:8088")
 
     worker_id = None
+    observed_env: dict[str, str | None] = {}
 
     def start(command, cwd, cleanup):
         nonlocal worker_id
         started_commands.append(list(command))
+        if "uvicorn" in command:
+            observed_env["serve_dist"] = os.environ.get("ENGINEER_WIKI_SERVE_DIST")
+            observed_env["api_port"] = os.environ.get("ENGINEER_WIKI_API_PORT")
         if "engineer_wiki_web.query_worker" in command:
             worker_id = command[command.index("--worker-id") + 1]
         return SimpleNamespace(poll=lambda: None)
@@ -164,8 +168,10 @@ def test_launch_supports_api_port_skip_probe_and_serve_dist_without_node(
         launch.run(args)
 
     assert checked_ports == [8088]
-    assert os.environ.get("ENGINEER_WIKI_SERVE_DIST") == "1"
-    assert os.environ.get("ENGINEER_WIKI_API_PORT") == "8088"
+    assert observed_env == {"serve_dist": "1", "api_port": "8088"}
+    # ExitStack restores global os.environ cleanly after shutdown.
+    assert "ENGINEER_WIKI_SERVE_DIST" not in os.environ
+    assert "ENGINEER_WIKI_API_PORT" not in os.environ
     # Only uvicorn + query_worker started (no Vite node process!).
     assert any("uvicorn" in cmd and "8088" in cmd for cmd in started_commands)
     assert not any("vite.js" in " ".join(cmd) for cmd in started_commands)
