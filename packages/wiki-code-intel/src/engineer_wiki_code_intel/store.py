@@ -347,6 +347,7 @@ class CodeGraphStore:
             "file_edges_resolved": file_edges_resolved,
             "call_edges_total": call_edges_total,
             "call_edges_resolved": call_edges_resolved,
+            "call_edges_unresolved": max(0, call_edges_total - call_edges_resolved),
             "module_edges": module_edges_count,
             "concepts": concepts_count,
         }

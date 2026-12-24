@@ -1024,11 +1024,19 @@ def materialize_raw_file(
                 "repository_revision": source.git_repositories[entry.repository_prefix].revision,
             } if entry.blob_sha else {}),
         }
-    source_root = raw_view / "sources" / source_id
-    target = source_root.joinpath(*parts)
+    resolved_raw_view = raw_view.resolve(strict=True)
+    source_root = resolved_raw_view / "sources" / source_id
+    if not source_root.resolve(strict=False).is_relative_to(resolved_raw_view):
+        raise RawSnapshotError("Raw Source 隔离目录路径无效")
+    if not source_root.exists():
+        source_root.mkdir(parents=True, mode=0o700, exist_ok=True)
+    resolved_source_root = source_root.resolve(strict=True)
+    if not resolved_source_root.is_relative_to(resolved_raw_view):
+        raise RawSnapshotError("Raw Source 隔离目录路径无效")
+    target = resolved_source_root.joinpath(*parts)
     if target.exists() or target.is_symlink():
         raise RawSnapshotError(f"文件已经物化，拒绝重复读取：{relative_path}")
-    if not target.resolve(strict=False).is_relative_to(source_root.resolve(strict=True)):
+    if not target.resolve(strict=False).is_relative_to(resolved_source_root):
         raise RawSnapshotError("Raw Source 目标路径超出隔离目录")
     target.parent.mkdir(parents=True, exist_ok=True)
     _checkpoint(checkpoint)

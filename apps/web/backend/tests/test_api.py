@@ -32,9 +32,11 @@ def test_health_endpoint():
     assert response.json()["status"] == "ok"
 
 
-def test_skill_status_endpoint_reports_discovery_without_claiming_loaded(monkeypatch):
+def test_skill_status_endpoint_reports_discovery_without_claiming_loaded(tmp_path, monkeypatch):
     import engineer_wiki_web.main as main_module
+    from test_auth_helpers import authenticated_client
 
+    _use_test_workspace(tmp_path, monkeypatch)
     expected = {
         "runtime": "trae-acp",
         "agent_load_state": "unknown",
@@ -51,7 +53,11 @@ def test_skill_status_endpoint_reports_discovery_without_claiming_loaded(monkeyp
     }
     monkeypatch.setattr(main_module, "discover_skills", lambda: expected)
 
-    response = TestClient(app).get("/api/v1/skills")
+    # Unauthenticated callers must not probe host Skill discovery paths/fingerprints.
+    assert TestClient(app, base_url="https://testserver").get("/api/v1/skills").status_code == 401
+
+    client = authenticated_client(tmp_path)
+    response = client.get("/api/v1/skills")
 
     assert response.status_code == 200
     assert response.json() == expected

@@ -24,6 +24,7 @@ import logging
 import os
 import re
 import sqlite3
+import subprocess
 import sys
 import tempfile
 from contextlib import contextmanager
@@ -36,9 +37,12 @@ from .authorization import AuthorizationDenied, AuthorizationStore, Principal
 from .code_intel_service import CodeIntelBatch, CodeIntelError, execute_code_intel_batch
 from .config import load_config
 from .deepquery_snapshot import (
+    GIT_READ_TIMEOUT_SECONDS,
     MAX_MATERIALIZED_FILE_BYTES,
     UNSUPPORTED_DOCUMENT_EXTENSIONS,
     RawSnapshotError,
+    _git_env,
+    _git_revision,
     _is_document_path,
     _read_catalogued_source_bytes,
     build_raw_catalog,
@@ -455,6 +459,20 @@ class EngineerWikiMcpServer:
         except AuthorizationDenied as error:
             raise McpError("RAW_ACCESS_DENIED", f"缺少 Raw Source 读取授权：{source_id}") from error
 
+        if revision is not None:
+            if source.adapter == "git":
+                if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", revision):
+                    raise McpError(
+                        "INVALID_PARAMS",
+                        "Git revision 必须为 40 或 64 位小写 Commit SHA（不允许传分支名或 Tag）",
+                    )
+            elif source.adapter == "filesystem":
+                if not re.fullmatch(r"sha256:[0-9a-f]{64}", revision):
+                    raise McpError(
+                        "INVALID_PARAMS",
+                        "Filesystem revision 必须为 sha256:<64位小写十六进制>",
+                    )
+
         single_kb = configured.model_copy(update={"raw_sources": [source]})
         overrides = {source_id: revision} if revision is not None else None
         raw_catalog = None
@@ -469,7 +487,36 @@ class EngineerWikiMcpServer:
             except RawSnapshotError as error:
                 raise McpError("RAW_SNAPSHOT_ERROR", str(error)) from error
             try:
-                yield raw_catalog, raw_catalog.sources[source_id]
+                pinned_source = raw_catalog.sources[source_id]
+                if revision is not None and source.adapter == "git":
+                    root_repo = pinned_source.git_repositories.get("")
+                    if root_repo is None:
+                        raise McpError("RAW_SNAPSHOT_ERROR", "Git 仓库上下文缺失")
+                    try:
+                        allowed_tip = _git_revision(root_repo.path, source.ref)
+                        ancestor = subprocess.run(
+                            [
+                                "git",
+                                "-C",
+                                str(root_repo.path),
+                                "merge-base",
+                                "--is-ancestor",
+                                revision,
+                                allowed_tip,
+                            ],
+                            check=False,
+                            capture_output=True,
+                            timeout=GIT_READ_TIMEOUT_SECONDS,
+                            env=_git_env(),
+                        )
+                    except (RawSnapshotError, OSError, subprocess.SubprocessError) as error:
+                        raise McpError("RAW_SNAPSHOT_ERROR", str(error)) from error
+                    if ancestor.returncode != 0:
+                        raise McpError(
+                            "RAW_ACCESS_DENIED",
+                            "指定的 revision 不在配置允许的 Git Ref 祖先范围内",
+                        )
+                yield raw_catalog, pinned_source
             finally:
                 if raw_catalog is not None:
                     try:

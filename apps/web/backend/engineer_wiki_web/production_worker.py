@@ -853,6 +853,7 @@ class ProductionWorker:
 
                 for source_id, relative_path in requested:
                     checkpoint()
+                    current_source = raw_catalog.sources[source_id]
                     loaded_paths.add((source_id, relative_path))
                     try:
                         loaded = materialize_raw_file(
@@ -862,12 +863,17 @@ class ProductionWorker:
                         loaded["source_id"] = source_id
                         text = _raw_file_text(raw_view, loaded)
                     except (RawSnapshotError, OSError, UnicodeError, ValueError) as error:
+                        safe_reason = (
+                            "源文件读取失败，请检查文件权限或状态。"
+                            if isinstance(error, OSError) and not isinstance(error, RawSnapshotError)
+                            else str(error)[:300]
+                        )
                         newly_loaded.append({
                             "source_id": source_id,
                             "path": relative_path,
-                            "revision": source_catalog.revision,
+                            "revision": current_source.revision,
                             "status": "unavailable",
-                            "reason": str(error)[:300],
+                            "reason": safe_reason,
                         })
                         continue
                     encoded_size = len(text.encode("utf-8"))
@@ -877,7 +883,7 @@ class ProductionWorker:
                     newly_loaded.append({
                         "source_id": source_id,
                         "path": relative_path,
-                        "revision": source_catalog.revision,
+                        "revision": current_source.revision,
                         "content_type": loaded.get("content_type", "text"),
                         "sha256": loaded["sha256"],
                         "content": text,
@@ -921,6 +927,7 @@ class ProductionWorker:
         if review_parent.is_symlink() or is_mount_point(review_parent) or review_parent.resolve(strict=True) != review_parent:
             raise ProductionFailure("AI Review 临时目录不安全")
         review_root = Path(tempfile.mkdtemp(prefix="review-", dir=review_parent))
+        stopped = True
         try:
             shutil.copytree(base_wiki, review_root / "base")
             shutil.copytree(candidate_wiki, review_root / "candidate")
@@ -962,8 +969,15 @@ class ProductionWorker:
                 "raw_evidence_reopened": False,
                 "limitation": "本次使用独立 ACP Session，但仍是同一配置运行时模型；未重新读取 Raw 历史 Revision，不能视为独立模型复核。",
             }
+        except (HostStopUnconfirmed, KeyboardInterrupt):
+            stopped = False
+            raise
         finally:
-            _cleanup_tree(review_root)
+            if stopped:
+                try:
+                    _cleanup_tree(review_root)
+                except OSError:
+                    logger.warning("AI Review 临时目录清理失败：%s", review_root.name)
 
     def _finalize_intent(
         self,
@@ -1138,6 +1152,12 @@ class ProductionWorker:
             release_safe = True
             process_callbacks = {}
 
+            allowed_reconcile_statuses = (
+                {"freezing", "interrupted"}
+                if intent.get("operation") == "import"
+                else {"interrupted"}
+            )
+
             def reconciliation_checkpoint():
                 nonlocal last_heartbeat
                 now = time.monotonic()
@@ -1147,18 +1167,20 @@ class ProductionWorker:
                     )
                     if (
                         current_job.get("cancel_requested_at") is not None
-                        or current_job.get("status") != "interrupted"
+                        or current_job.get("status") not in allowed_reconcile_statuses
                     ):
                         raise QueryCancelled()
                     self.jobs.announce_worker(self.worker_id)
                     last_heartbeat = time.monotonic()
 
             try:
-                # A live Worker owns a valid Lease while the Job is freezing.
-                # Reconciliation may take over only after lease expiry moved it to interrupted.
+                # A live Agent Worker owns a valid Lease while its Job is freezing.
+                # Reconciliation takes over Agent intents only after lease expiry moves
+                # them to interrupted; API-frozen explicit Re-import intents are already
+                # FROZEN once the HTTP handler finishes and are immediately reconcilable.
                 if (
                     intent.get("cancel_requested_at") is not None
-                    or intent.get("job_status") != "interrupted"
+                    or intent.get("job_status") not in allowed_reconcile_statuses
                 ):
                     continue
                 if not self.supervisor_managed:
@@ -1185,10 +1207,13 @@ class ProductionWorker:
                         raise HostStopUnconfirmed(
                             "当前 Worker 仍属于待恢复 Attempt；先退出，再由新 Worker 接管 Reconciler。"
                         )
+                    stop_kwargs: dict[str, bool] = {"preserve_reconciler": True}
+                    if intent.get("operation") == "import":
+                        stop_kwargs["allow_missing_worker"] = True
                     if not ProductionProcessSupervisor(self.store).stop_attempt(
                         intent["job_id"],
                         intent["attempt_id"],
-                        preserve_reconciler=True,
+                        **stop_kwargs,
                     ):
                         logger.warning(
                             "Freeze Intent %s: 旧 Worker / Agent 进程停止未确认，暂缓 Reconcile",
@@ -1371,6 +1396,10 @@ class ProductionWorker:
 
             raw_view = attempt_root / "raw-evidence"
             raw_view.mkdir(mode=0o700)
+            sources_dir = raw_view / "sources"
+            sources_dir.mkdir(mode=0o700)
+            for sid in raw_catalog.sources:
+                (sources_dir / sid).mkdir(mode=0o700, exist_ok=True)
             self._authorized_checkpoint(
                 control, knowledge_base, source_ids, job["base_snapshot_id"],
                 job["base_release_sequence"], snapshot_service, force=True,

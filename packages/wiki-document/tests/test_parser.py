@@ -105,3 +105,33 @@ def test_cli_reports_parse_errors_with_nonzero_exit(capsys, tmp_path):
 
     assert main(["parse", str(path)]) == 2
     assert "暂不支持该文档格式" in capsys.readouterr().err
+
+
+def test_rejects_spoofed_zip_header_bomb_and_invalid_limits():
+    import struct
+    import zipfile
+    from io import BytesIO
+    from engineer_wiki_document import DocumentParserError, parse_document_bytes
+
+    buf = BytesIO()
+    payload = b"\x00" * (2 * 1024 * 1024)  # 2 MiB of zeros compresses to ~2 KiB (>500:1)
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", payload)
+    raw = bytearray(buf.getvalue())
+
+    # Spoof uncompressed size fields in local + central headers from 2 MiB down to 100 bytes.
+    orig_le = struct.pack("<I", len(payload))
+    fake_le = struct.pack("<I", 100)
+    patched = bytes(raw).replace(orig_le, fake_le)
+    assert patched != bytes(raw)
+
+    with pytest.raises(DocumentParserError):
+        parse_document_bytes(patched, "bomb.docx")
+
+    with pytest.raises(DocumentParserError, match="max_bytes"):
+        parse_document_bytes(b"PK", "a.docx", max_bytes=0)
+
+    with pytest.raises(DocumentParserError, match="max_blocks"):
+        parse_document_bytes(b"PK", "a.docx", max_blocks=0)
+

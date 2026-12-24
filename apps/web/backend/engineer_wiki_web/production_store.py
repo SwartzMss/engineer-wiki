@@ -469,7 +469,7 @@ class ProductionJobStore:
         source_ids.sort()
         now_dt = _now()
         now = _timestamp(now_dt)
-        lease_expires_at = _timestamp(now_dt + timedelta(seconds=3600))
+        lease_expires_at = _timestamp(now_dt + timedelta(seconds=120))
         worker_id = f"import-{uuid.uuid4().hex[:16]}"
         intent_id = f"freeze_{uuid.uuid4().hex}"
         with self.run_store._transaction() as connection:
@@ -1478,17 +1478,22 @@ class ProductionJobStore:
         now = _timestamp()
         with self.run_store._transaction() as connection:
             intent = connection.execute(
-                """SELECT i.attempt_id,i.state,j.status,j.active_attempt_id,
+                """SELECT i.attempt_id,i.state,j.operation,j.status,j.active_attempt_id,
                           j.cancel_requested_at
                    FROM freeze_intents i
                    JOIN production_jobs j ON j.job_id=i.job_id
                    WHERE i.intent_id=?""",
                 (intent_id,),
             ).fetchone()
+            allowed_statuses = (
+                {"freezing", "interrupted"}
+                if intent is not None and intent["operation"] == "import"
+                else {"interrupted"}
+            )
             if (
                 intent is None
                 or intent["state"] != "FROZEN"
-                or intent["status"] != "interrupted"
+                or intent["status"] not in allowed_statuses
                 or intent["active_attempt_id"] != intent["attempt_id"]
                 or intent["cancel_requested_at"] is not None
             ):

@@ -184,11 +184,58 @@ class AuthorizationStore:
         if not self.has_raw_read(principal, knowledge_base_id, raw_source_id):
             raise AuthorizationDenied("raw.read")
 
+    def _require_manage_in_tx(
+        self,
+        connection: sqlite3.Connection,
+        actor: Principal,
+        knowledge_base_id: str,
+        *,
+        permission: str = "kb.manage_roles",
+        require_system_admin: bool = False,
+    ) -> bool:
+        """Verify live user enabled/admin status and KB manage permission on `connection`."""
+        row = connection.execute(
+            "SELECT enabled,is_admin FROM users WHERE user_id=?",
+            (actor.user_id,),
+        ).fetchone()
+        if row is None or not row["enabled"]:
+            raise AuthorizationDenied("system.admin" if require_system_admin else permission)
+        is_sys_admin = bool(row["is_admin"])
+        if is_sys_admin:
+            return True
+        if require_system_admin:
+            raise AuthorizationDenied("system.admin")
+        roles = [
+            r["role"]
+            for r in connection.execute(
+                """SELECT role FROM principal_kb_roles
+                   WHERE principal_id=? AND knowledge_base_id=?""",
+                (actor.principal_id, knowledge_base_id),
+            ).fetchall()
+        ]
+        if any(permission in self.ROLE_PERMISSIONS[role] for role in roles):
+            return False
+        raise AuthorizationDenied(permission)
+
+    def require_manage(
+        self,
+        actor: Principal,
+        knowledge_base_id: str,
+        *,
+        permission: str = "kb.manage_roles",
+        require_system_admin: bool = False,
+    ) -> bool:
+        with self.run_store._connection() as connection:
+            return self._require_manage_in_tx(
+                connection,
+                actor,
+                knowledge_base_id,
+                permission=permission,
+                require_system_admin=require_system_admin,
+            )
+
     def _require_manage(self, actor: Principal, knowledge_base_id: str) -> None:
-        if actor.is_system_admin:
-            return
-        if not self.has_kb_permission(actor, knowledge_base_id, "kb.manage_roles"):
-            raise AuthorizationDenied("kb.manage_roles")
+        self.require_manage(actor, knowledge_base_id, permission="kb.manage_roles")
 
     @staticmethod
     def _require_target(connection: sqlite3.Connection, user_id: str) -> None:
@@ -205,7 +252,11 @@ class AuthorizationStore:
         if role not in self.ROLES:
             raise ValueError("未知 Knowledge Base Role")
         with self.run_store._transaction() as connection:
-            self._require_manage(actor, knowledge_base_id)
+            is_sys_admin = self._require_manage_in_tx(
+                connection, actor, knowledge_base_id, permission="kb.manage_roles"
+            )
+            if not is_sys_admin and actor.user_id == user_id and role != "reader":
+                raise AuthorizationDenied("kb.role.self_escalation_forbidden")
             self._require_target(connection, user_id)
             target_principal_id = f"principal_{user_id.removeprefix('user_')}"
             now = _timestamp()
@@ -231,7 +282,9 @@ class AuthorizationStore:
             raise ValueError("未知 Knowledge Base Role")
         target_principal_id = f"principal_{user_id.removeprefix('user_')}"
         with self.run_store._transaction() as connection:
-            self._require_manage(actor, knowledge_base_id)
+            self._require_manage_in_tx(
+                connection, actor, knowledge_base_id, permission="kb.manage_roles"
+            )
             cursor = connection.execute(
                 """DELETE FROM principal_kb_roles
                    WHERE principal_id=? AND user_id=? AND knowledge_base_id=? AND role=?""",
@@ -251,7 +304,11 @@ class AuthorizationStore:
             raise ValueError("授予 Raw Source 权限必须填写原因")
         target_principal_id = f"principal_{user_id.removeprefix('user_')}"
         with self.run_store._transaction() as connection:
-            self._require_manage(actor, knowledge_base_id)
+            is_sys_admin = self._require_manage_in_tx(
+                connection, actor, knowledge_base_id, permission="kb.manage_raw_grants"
+            )
+            if not is_sys_admin and actor.user_id == user_id:
+                raise AuthorizationDenied("raw.read.self_grant_forbidden")
             self._require_target(connection, user_id)
             now = _timestamp()
             connection.execute(
@@ -277,7 +334,9 @@ class AuthorizationStore:
             raise ValueError("撤销 Raw Source 权限必须填写原因")
         target_principal_id = f"principal_{user_id.removeprefix('user_')}"
         with self.run_store._transaction() as connection:
-            self._require_manage(actor, knowledge_base_id)
+            self._require_manage_in_tx(
+                connection, actor, knowledge_base_id, permission="kb.manage_raw_grants"
+            )
             cursor = connection.execute(
                 """UPDATE raw_source_grants SET revoked_at=?
                    WHERE principal_id=? AND user_id=? AND knowledge_base_id=?
@@ -300,7 +359,9 @@ class AuthorizationStore:
             raise ValueError("授予特殊权限必须填写原因")
         target_principal_id = f"principal_{user_id.removeprefix('user_')}"
         with self.run_store._transaction() as connection:
-            self._require_manage(actor, knowledge_base_id)
+            self._require_manage_in_tx(
+                connection, actor, knowledge_base_id, require_system_admin=True
+            )
             self._require_target(connection, user_id)
             now = _timestamp()
             connection.execute(
@@ -327,7 +388,9 @@ class AuthorizationStore:
             raise ValueError("撤销特殊权限必须填写原因")
         target_principal_id = f"principal_{user_id.removeprefix('user_')}"
         with self.run_store._transaction() as connection:
-            self._require_manage(actor, knowledge_base_id)
+            self._require_manage_in_tx(
+                connection, actor, knowledge_base_id, require_system_admin=True
+            )
             cursor = connection.execute(
                 """UPDATE principal_permissions SET revoked_at=?
                    WHERE principal_id=? AND user_id=? AND knowledge_base_id=?
@@ -357,9 +420,11 @@ class AuthorizationStore:
         configured_raw_sources: list[dict],
     ) -> dict:
         """Return safe per-user RBAC, raw.read, and special permission matrix for one KB."""
-        self._require_manage(actor, knowledge_base_id)
         allowed_source_ids = {item["id"] for item in configured_raw_sources}
         with self.run_store._connection() as connection:
+            is_sys_admin = self._require_manage_in_tx(
+                connection, actor, knowledge_base_id, permission="kb.manage_roles"
+            )
             users = connection.execute(
                 """SELECT user_id,username,display_name,is_admin,enabled
                    FROM users ORDER BY created_at ASC,username_key ASC"""
@@ -399,22 +464,30 @@ class AuthorizationStore:
         for user in users:
             user_id = str(user["user_id"])
             principal_id = f"principal_{user_id.removeprefix('user_')}"
+            user_roles = roles_by_principal.get(principal_id, [])
+            user_raw = raw_by_principal.get(principal_id, [])
+            user_special = special_by_principal.get(principal_id, [])
+            enabled = bool(user["enabled"])
+            # Delegated KB admins should not enumerate unrelated disabled instance accounts
+            # or discover which accounts hold global system-admin privileges.
+            if not is_sys_admin and not enabled and not (user_roles or user_raw or user_special):
+                continue
             principals.append({
                 "user_id": user_id,
                 "principal_id": principal_id,
                 "username": str(user["username"]),
                 "display_name": str(user["display_name"]),
-                "is_admin": bool(user["is_admin"]),
-                "enabled": bool(user["enabled"]),
-                "roles": roles_by_principal.get(principal_id, []),
-                "raw_sources": raw_by_principal.get(principal_id, []),
-                "special_permissions": special_by_principal.get(principal_id, []),
+                "is_admin": bool(user["is_admin"]) if is_sys_admin else False,
+                "enabled": enabled,
+                "roles": user_roles,
+                "raw_sources": user_raw,
+                "special_permissions": user_special,
             })
 
         return {
             "knowledge_base_id": knowledge_base_id,
             "configured_raw_sources": configured_raw_sources,
             "available_roles": sorted(self.ROLES),
-            "available_special_permissions": sorted(self.SPECIAL_PERMISSIONS),
+            "available_special_permissions": sorted(self.SPECIAL_PERMISSIONS) if is_sys_admin else [],
             "principals": principals,
         }
