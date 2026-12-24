@@ -27,18 +27,34 @@ class DocumentParserError(RuntimeError):
     """A document could not be parsed safely or completely."""
 
 
-def _check_input(data: bytes, filename: str, max_bytes: int) -> None:
+def _format_byte_limit(limit: int) -> str:
+    if limit >= 1024 * 1024 and limit % (1024 * 1024) == 0:
+        return f"{limit // (1024 * 1024)} MiB"
+    if limit >= 1024:
+        return f"{limit / 1024:.1f} KiB"
+    return f"{limit} B"
+
+
+def _check_input(data: bytes, filename: str, max_bytes: int, max_blocks: int = DEFAULT_MAX_BLOCKS) -> None:
+    if max_bytes <= 0:
+        raise DocumentParserError("max_bytes 必须为正整数")
+    if max_blocks <= 0:
+        raise DocumentParserError("max_blocks 必须为正整数")
     if not isinstance(data, bytes):
         raise DocumentParserError("文档输入必须是原始 bytes")
     if len(data) > max_bytes:
         raise DocumentParserError(
-            f"文档超过解析上限 {max_bytes // (1024 * 1024)} MiB"
+            f"文档超过解析上限 {_format_byte_limit(max_bytes)}"
         )
     suffix = Path(filename).suffix.lower()
     if suffix not in SUPPORTED_EXTENSIONS:
         raise DocumentParserError(f"暂不支持该文档格式：{suffix or '(无扩展名)'}")
     if not data:
         raise DocumentParserError("文档为空")
+
+
+_ALLOWED_ZIP_COMPRESSIONS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
+_ZIP_STREAM_CHUNK_BYTES = 65_536
 
 
 def _check_docx_container(data: bytes) -> None:
@@ -51,17 +67,46 @@ def _check_docx_container(data: bytes) -> None:
             for entry in entries:
                 if entry.is_dir():
                     continue
+                if entry.compress_type not in _ALLOWED_ZIP_COMPRESSIONS:
+                    raise DocumentParserError("DOCX 包含不受支持的 ZIP 压缩算法")
                 if entry.file_size > MAX_DOCX_ENTRY_BYTES:
                     raise DocumentParserError("DOCX 内部单个资源超过安全上限")
-                total_uncompressed += entry.file_size
-                if total_uncompressed > MAX_DOCX_UNCOMPRESSED_BYTES:
-                    raise DocumentParserError("DOCX 解压后总大小超过安全上限")
                 if entry.file_size and entry.compress_size == 0:
                     raise DocumentParserError("DOCX 包含异常压缩条目")
                 if entry.compress_size and (
                     entry.file_size / entry.compress_size > MAX_DOCX_COMPRESSION_RATIO
                 ):
                     raise DocumentParserError("DOCX 压缩比超过安全上限")
+
+                # Stream-verify actual decompressed bytes so spoofed ZIP headers cannot
+                # trigger unbounded decompression inside python-docx / zipfile.read().
+                actual_entry_size = 0
+                try:
+                    with archive.open(entry, "r") as member:
+                        while True:
+                            chunk = member.read(_ZIP_STREAM_CHUNK_BYTES)
+                            if not chunk:
+                                break
+                            actual_entry_size += len(chunk)
+                            total_uncompressed += len(chunk)
+                            if actual_entry_size > MAX_DOCX_ENTRY_BYTES:
+                                raise DocumentParserError("DOCX 内部单个资源超过安全上限")
+                            if total_uncompressed > MAX_DOCX_UNCOMPRESSED_BYTES:
+                                raise DocumentParserError("DOCX 解压后总大小超过安全上限")
+                            if entry.compress_size and (
+                                actual_entry_size / entry.compress_size > MAX_DOCX_COMPRESSION_RATIO
+                            ):
+                                raise DocumentParserError("DOCX 压缩比超过安全上限")
+                            if actual_entry_size > entry.file_size:
+                                raise DocumentParserError("DOCX ZIP 条目声明大小与实际解压大小不一致")
+                except (zipfile.BadZipFile, RuntimeError, ValueError, OSError) as error:
+                    if isinstance(error, DocumentParserError):
+                        raise
+                    raise DocumentParserError("DOCX 压缩条目损坏或无法安全解压") from error
+
+                if actual_entry_size != entry.file_size:
+                    raise DocumentParserError("DOCX ZIP 条目声明大小与实际解压大小不一致")
+
             names = {entry.filename for entry in entries}
             if "[Content_Types].xml" not in names or "word/document.xml" not in names:
                 raise DocumentParserError("DOCX 缺少必要的 Office Open XML 文件")
@@ -76,6 +121,8 @@ def _append_block(
     kind: str,
     text: str,
     max_blocks: int,
+    max_bytes: int | None = None,
+    budget: list[int] | None = None,
     **metadata: Any,
 ) -> None:
     normalized = text.replace("\x00", "").strip()
@@ -83,6 +130,10 @@ def _append_block(
         return
     if len(blocks) >= max_blocks:
         raise DocumentParserError(f"文档内容块数量超过安全上限 {max_blocks}")
+    if max_bytes is not None and budget is not None:
+        budget[0] += len(normalized.encode("utf-8"))
+        if budget[0] > max_bytes:
+            raise DocumentParserError("文档提取文本超过单文件解析上限")
     block: dict[str, Any] = {
         "locator": locator,
         "kind": kind,
@@ -92,7 +143,7 @@ def _append_block(
     blocks.append(block)
 
 
-def _docx_blocks(data: bytes, max_blocks: int) -> list[dict[str, Any]]:
+def _docx_blocks(data: bytes, max_blocks: int, *, max_bytes: int = DEFAULT_MAX_BYTES) -> list[dict[str, Any]]:
     _check_docx_container(data)
     try:
         from docx import Document
@@ -111,6 +162,7 @@ def _docx_blocks(data: bytes, max_blocks: int) -> list[dict[str, Any]]:
         raise DocumentParserError("DOCX 正文结构无法解析") from error
 
     blocks: list[dict[str, Any]] = []
+    budget = [0]
     paragraph_number = 0
     table_number = 0
     body = document._body
@@ -134,6 +186,8 @@ def _docx_blocks(data: bytes, max_blocks: int) -> list[dict[str, Any]]:
                 kind="paragraph",
                 text=text,
                 max_blocks=max_blocks,
+                max_bytes=max_bytes,
+                budget=budget,
                 style=style,
                 heading_level=heading_level,
             )
@@ -151,6 +205,8 @@ def _docx_blocks(data: bytes, max_blocks: int) -> list[dict[str, Any]]:
                         kind="table_cell",
                         text=cell_text,
                         max_blocks=max_blocks,
+                        max_bytes=max_bytes,
+                        budget=budget,
                         table=table_number,
                         row=row_number,
                         cell=cell_number,
@@ -166,6 +222,8 @@ def _docx_blocks(data: bytes, max_blocks: int) -> list[dict[str, Any]]:
                     kind=region_name,
                     text=paragraph.text,
                     max_blocks=max_blocks,
+                    max_bytes=max_bytes,
+                    budget=budget,
                     section=section_number,
                 )
             for table_number, table in enumerate(region.tables, start=1):
@@ -185,6 +243,8 @@ def _docx_blocks(data: bytes, max_blocks: int) -> list[dict[str, Any]]:
                             kind=f"{region_name}_table_cell",
                             text=cell_text,
                             max_blocks=max_blocks,
+                            max_bytes=max_bytes,
+                            budget=budget,
                             section=section_number,
                             table=table_number,
                             row=row_number,
@@ -201,9 +261,9 @@ def parse_document_bytes(
     max_blocks: int = DEFAULT_MAX_BLOCKS,
 ) -> dict[str, Any]:
     """Parse a supported document and preserve source-level block locators."""
-    _check_input(data, filename, max_bytes)
+    _check_input(data, filename, max_bytes, max_blocks)
     source_sha256 = hashlib.sha256(data).hexdigest()
-    blocks = _docx_blocks(data, max_blocks)
+    blocks = _docx_blocks(data, max_blocks, max_bytes=max_bytes)
 
     extracted_bytes = sum(len(block["text"].encode("utf-8")) for block in blocks)
     if extracted_bytes > max_bytes:

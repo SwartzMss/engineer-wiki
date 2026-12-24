@@ -46,6 +46,7 @@ def discover_concepts(snapshot: CodeGraphSnapshot) -> tuple[ConceptCandidate, ..
             in_degree[edge.callee_symbol_id] += 1
 
     concepts: list[ConceptCandidate] = []
+    seen_concept_ids: set[str] = set()
     for mod in sorted(files_by_module):
         mod_files = sorted(files_by_module[mod], key=lambda item: item.file_path)
         mod_symbols = symbols_by_module.get(mod, [])
@@ -101,9 +102,21 @@ def discover_concepts(snapshot: CodeGraphSnapshot) -> tuple[ConceptCandidate, ..
             rationale = "模块内未提取到受支持的类或函数符号，无法建立可验证的语义概念归属。"
             limitations = "当前 PoC 解析器未识别该模块中的符号或模块仅含非代码/宏定义，保持 unknown。"
 
+        base_concept_id = f"concept:{_slugify(mod)}"
+        concept_id = base_concept_id
+        if concept_id in seen_concept_ids:
+            import hashlib
+            digest = hashlib.sha256(mod.encode("utf-8")).hexdigest()[:8]
+            concept_id = f"{base_concept_id}-{digest}"
+            suffix = 2
+            while concept_id in seen_concept_ids:
+                concept_id = f"{base_concept_id}-{digest}-{suffix}"
+                suffix += 1
+        seen_concept_ids.add(concept_id)
+
         concepts.append(
             ConceptCandidate(
-                concept_id=f"concept:{_slugify(mod)}",
+                concept_id=concept_id,
                 name=_human_title(mod),
                 summary=summary,
                 modules=(mod,),

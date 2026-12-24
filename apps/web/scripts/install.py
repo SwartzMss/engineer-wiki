@@ -71,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
         wheelhouse = args.wheelhouse.expanduser().resolve()
         if not wheelhouse.is_dir() or not any(wheelhouse.glob("*.whl")):
             parser.error(f"离线 Wheelhouse 不存在或没有 Wheel：{wheelhouse}")
-        offline_find_links = ["--no-index", "--find-links", str(wheelhouse)]
+        offline_find_links = ["--no-index", "--find-links", str(wheelhouse), "--no-build-isolation"]
 
     if args.parser_wheelhouse is not None:
         parser_wh = args.parser_wheelhouse.expanduser().resolve()
@@ -88,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
         run_pip("install", *offline_find_links, "--editable", str(PARSER_ROOT))
 
     if (CODE_INTEL_ROOT / "pyproject.toml").is_file():
-        run_pip("install", "--no-deps", "--editable", str(CODE_INTEL_ROOT))
+        run_pip("install", "--no-deps", *offline_find_links, "--editable", str(CODE_INTEL_ROOT))
 
     web_requirement = str(APP_ROOT) + ("[dev]" if args.dev else "")
     run_pip("install", *offline_find_links, "--editable", web_requirement)
@@ -101,6 +101,7 @@ def main(argv: list[str] | None = None) -> int:
             str(SKILLS_INSTALLER),
             "--target",
             str(args.skills_target),
+            "--skip-parser",
         ]
         if args.force_skills:
             skills_cmd.append("--force")

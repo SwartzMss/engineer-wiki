@@ -308,12 +308,13 @@ def _extract_python_file(
                         raw_calls.append((caller_id, cname, cur.lineno, import_bindings))
                 stack.extend(ast.iter_child_nodes(cur))
 
+    seen_symbol_ids: set[str] = set()
     for node in tree.body:
         if isinstance(node, ast.ClassDef):
             end_ln = getattr(node, "end_lineno", node.lineno) or node.lineno
             bases = [ast.unparse(b) for b in node.bases] if hasattr(ast, "unparse") else []
             sig = f"class {node.name}({', '.join(bases)})" if bases else f"class {node.name}"
-            cls_id = f"{rel_path}::{node.name}"
+            cls_id = _allocate_symbol_id(seen_symbol_ids, f"{rel_path}::{node.name}", node.lineno)
             symbols.append(
                 SymbolNode(
                     symbol_id=cls_id,
@@ -337,7 +338,9 @@ def _extract_python_file(
                     arg_names = [a.arg for a in item.args.args]
                     prefix = "async def" if isinstance(item, ast.AsyncFunctionDef) else "def"
                     m_sig = f"{prefix} {node.name}.{item.name}({', '.join(arg_names)})"
-                    m_id = f"{rel_path}::{node.name}.{item.name}"
+                    m_id = _allocate_symbol_id(
+                        seen_symbol_ids, f"{rel_path}::{node.name}.{item.name}", item.lineno
+                    )
                     symbols.append(
                         SymbolNode(
                             symbol_id=m_id,
@@ -361,7 +364,7 @@ def _extract_python_file(
             arg_names = [a.arg for a in node.args.args]
             prefix = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
             sig = f"{prefix} {node.name}({', '.join(arg_names)})"
-            fn_id = f"{rel_path}::{node.name}"
+            fn_id = _allocate_symbol_id(seen_symbol_ids, f"{rel_path}::{node.name}", node.lineno)
             symbols.append(
                 SymbolNode(
                     symbol_id=fn_id,
@@ -384,7 +387,9 @@ def _extract_python_file(
             for target in node.targets:
                 if isinstance(target, ast.Name) and target.id.isupper() and len(target.id) >= 3:
                     end_ln = getattr(node, "end_lineno", node.lineno) or node.lineno
-                    c_id = f"{rel_path}::{target.id}"
+                    c_id = _allocate_symbol_id(
+                        seen_symbol_ids, f"{rel_path}::{target.id}", node.lineno
+                    )
                     symbols.append(
                         SymbolNode(
                             symbol_id=c_id,
@@ -404,6 +409,31 @@ def _extract_python_file(
                     )
 
     return file_node, symbols, file_edges, raw_calls
+
+
+def _strip_dot_slash(path: str) -> str:
+    """Normalize backslashes and strip only leading './' segments without touching '.github' etc."""
+    cleaned = path.replace("\\", "/")
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    return cleaned.lstrip("/")
+
+
+def _allocate_symbol_id(seen: set[str], base_id: str, start_line: int) -> str:
+    """Return a unique symbol_id within a file, preserving `base_id` when unambiguous."""
+    if base_id not in seen:
+        seen.add(base_id)
+        return base_id
+    candidate = f"{base_id}@L{start_line}"
+    if candidate not in seen:
+        seen.add(candidate)
+        return candidate
+    suffix = 2
+    while f"{candidate}#{suffix}" in seen:
+        suffix += 1
+    unique = f"{candidate}#{suffix}"
+    seen.add(unique)
+    return unique
 
 
 def _find_brace_block_end(lines: list[str], start_idx: int) -> int:
@@ -481,6 +511,7 @@ def _extract_ts_js_file(
     )
     call_re = re.compile(r"""\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\(""")
 
+    seen_symbol_ids: set[str] = set()
     for idx, line in enumerate(lines):
         lineno = idx + 1
         m_imp = imp_re.match(line)
@@ -512,7 +543,7 @@ def _extract_ts_js_file(
             end_ln = _find_brace_block_end(lines, idx)
             symbols.append(
                 SymbolNode(
-                    symbol_id=f"{rel_path}::{name}",
+                    symbol_id=_allocate_symbol_id(seen_symbol_ids, f"{rel_path}::{name}", lineno),
                     name=name,
                     qualified_name=name,
                     kind="class",
@@ -533,7 +564,7 @@ def _extract_ts_js_file(
         if m_fn:
             name = m_fn.group("name")
             end_ln = _find_brace_block_end(lines, idx)
-            sym_id = f"{rel_path}::{name}"
+            sym_id = _allocate_symbol_id(seen_symbol_ids, f"{rel_path}::{name}", lineno)
             symbols.append(
                 SymbolNode(
                     symbol_id=sym_id,
@@ -592,6 +623,7 @@ def _extract_cpp_file(
     )
     call_re = re.compile(r"(?:\b[A-Za-z_][A-Za-z0-9_]*\s*(?:\.|->)\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*\(")
 
+    seen_symbol_ids: set[str] = set()
     cur_dir = posixpath.dirname(rel_path)
     for idx, line in enumerate(lines):
         lineno = idx + 1
@@ -619,7 +651,7 @@ def _extract_cpp_file(
             name = m_const.group(1)
             symbols.append(
                 SymbolNode(
-                    symbol_id=f"{rel_path}::{name}",
+                    symbol_id=_allocate_symbol_id(seen_symbol_ids, f"{rel_path}::{name}", lineno),
                     name=name,
                     qualified_name=name,
                     kind="constant",
@@ -642,7 +674,7 @@ def _extract_cpp_file(
             end_ln = _find_brace_block_end(lines, idx)
             symbols.append(
                 SymbolNode(
-                    symbol_id=f"{rel_path}::{name}",
+                    symbol_id=_allocate_symbol_id(seen_symbol_ids, f"{rel_path}::{name}", lineno),
                     name=name,
                     qualified_name=name,
                     kind="class",
@@ -665,7 +697,7 @@ def _extract_cpp_file(
             if name in _CPP_KEYWORDS:
                 continue
             end_ln = _find_brace_block_end(lines, idx)
-            sym_id = f"{rel_path}::{name}"
+            sym_id = _allocate_symbol_id(seen_symbol_ids, f"{rel_path}::{name}", lineno)
             symbols.append(
                 SymbolNode(
                     symbol_id=sym_id,
@@ -699,7 +731,7 @@ def extract_code_graph_from_blobs(
     """Extract File, Symbol, Call, and Module graphs from revision-pinned in-memory blobs."""
     normalized: list[tuple[str, bytes]] = sorted(
         (
-            rel.replace("\\", "/").lstrip("./"),
+            _strip_dot_slash(rel),
             raw,
         )
         for rel, raw in file_blobs

@@ -1840,6 +1840,11 @@ class PublicationService:
         request: RollbackRequest,
     ) -> dict:
         with self.run_store._connection() as connection:
+            user = self._active_user(connection, actor)
+            self._require_permission(
+                connection, actor, self.knowledge_base_id, "kb.publish",
+                is_system_admin=bool(user["is_admin"]),
+            )
             target = connection.execute(
                 """SELECT * FROM release_events
                    WHERE release_id=? AND knowledge_base_id=?""",
@@ -1854,12 +1859,6 @@ class PublicationService:
         )
         if target_bundle["visibility_manifest"]["visibility_mode"] not in {"source_intersection", "kb_readers"}:
             raise RunStateConflict("不能回滚到 quarantined Release。", "VISIBILITY_MANIFEST_INVALID")
-        with self.run_store._connection() as connection:
-            user = self._active_user(connection, actor)
-            self._require_permission(
-                connection, actor, self.knowledge_base_id, "kb.publish",
-                is_system_admin=bool(user["is_admin"]),
-            )
         self._prepare_snapshot_search_index(target["to_snapshot_id"])
 
         with self.run_store._transaction() as connection:

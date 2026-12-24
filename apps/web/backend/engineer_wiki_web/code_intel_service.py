@@ -254,32 +254,37 @@ def load_or_build_code_graph(
         root_path="",
         is_dirty=False,
     )
-    snapshot = extract_code_graph_from_blobs(source_rev, blobs)
-    concepts = discover_concepts(snapshot)
-
-    fd, tmp_name = tempfile.mkstemp(prefix=".tmp-ci-", suffix=".sqlite3", dir=str(kb_dir))
-    os.close(fd)
-    tmp_path = Path(tmp_name)
     try:
-        tmp_store = CodeGraphStore(tmp_path)
-        stats = tmp_store.write_snapshot(snapshot, concepts)
-        try:
-            os.replace(tmp_path, db_path)
-        except OSError:
-            # Another concurrent reader/worker may have published the identical immutable cache.
-            existing = _try_open_valid_cache(db_path, source)
-            if existing is not None:
-                return existing
-            raise
-    finally:
-        if tmp_path.exists():
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
+        snapshot = extract_code_graph_from_blobs(source_rev, blobs)
+        concepts = discover_concepts(snapshot)
 
-    store = CodeGraphStore(db_path)
-    stats = store.stats()
+        fd, tmp_name = tempfile.mkstemp(prefix=".tmp-ci-", suffix=".sqlite3", dir=str(kb_dir))
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        try:
+            tmp_store = CodeGraphStore(tmp_path)
+            stats = tmp_store.write_snapshot(snapshot, concepts)
+            try:
+                os.replace(tmp_path, db_path)
+            except OSError:
+                # Another concurrent reader/worker may have published the identical immutable cache.
+                existing = _try_open_valid_cache(db_path, source)
+                if existing is not None:
+                    return existing
+                raise
+        finally:
+            if tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
+
+        store = CodeGraphStore(db_path)
+        stats = store.stats()
+    except CodeIntelError:
+        raise
+    except (sqlite3.Error, OSError, ValueError) as error:
+        raise CodeIntelError(f"构建或读取代码图谱索引失败：{error}") from error
     stats.update({
         "cache_hit": False,
         "skipped_unsupported_files": skipped_unsupported,

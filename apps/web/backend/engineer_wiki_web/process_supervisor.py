@@ -252,6 +252,7 @@ class ProductionProcessSupervisor:
         attempt_id: str,
         *,
         preserve_reconciler: bool = False,
+        allow_missing_worker: bool = False,
     ) -> bool:
         """Stop registered process trees; optionally defer to a live Reconciler owner."""
         try:
@@ -278,11 +279,14 @@ class ProductionProcessSupervisor:
                     process_start_time=reconciler["process_start_time"],
                 )
         workers = [item for item in records if item["process_kind"] == "worker"]
-        if len(workers) != 1 or workers[0]["state"] not in {"active", "stopped", "released"}:
+        if allow_missing_worker and len(workers) == 0:
+            worker = None
+        elif len(workers) != 1 or workers[0]["state"] not in {"active", "stopped", "released"}:
             return False
+        else:
+            worker = workers[0]
 
-        worker = workers[0]
-        if worker["state"] == "active":
+        if worker is not None and worker["state"] == "active":
             try:
                 if not self._stop_record(worker):
                     return False

@@ -98,8 +98,9 @@ def health() -> dict[str, str]:
 
 
 @app.get("/api/v1/skills")
-def get_skill_status() -> dict:
+def get_skill_status(principal: Principal = Depends(_principal_dependency)) -> dict:
     """Return user-level TRAE Skill file discovery; ACP load state is not observable."""
+    _ = principal
     return discover_skills()
 
 
@@ -659,7 +660,11 @@ def _browser_owner(request: Request) -> str:
 
 
 @app.get("/api/v1/session")
-def open_session(request: Request) -> Response:
+def open_session(
+    request: Request,
+    principal: Principal = Depends(_principal_dependency),
+) -> Response:
+    _ = principal
     name = _cookie_name(request)
     _check_origin(request)
     store = _load_run_store(Settings.from_project())
@@ -1408,7 +1413,7 @@ def reimport_knowledge_base(
                             principal,
                             begun["worker_id"],
                             raw_source_ids=raw_source_ids,
-                            lease_seconds=3600,
+                            lease_seconds=120,
                             requires_declassification=requires_declassification,
                         )
                         last_heartbeat = time.monotonic()
@@ -1996,6 +2001,7 @@ def rollback_knowledge_base(
 ) -> dict:
     _, csrf_cookie_name = _auth_cookie_names(request)
     _check_auth_csrf(request, csrf_cookie_name)
+    _require_kb_permission(principal, knowledge_base_id, "kb.publish")
     settings, knowledge_base = _load_configured_knowledge_base(knowledge_base_id)
     try:
         service = PublicationService(
@@ -2122,6 +2128,10 @@ def get_knowledge_base_access_matrix(
     actor: Principal = Depends(_authenticated_principal),
 ) -> dict:
     """Return safe per-user roles, raw.read grants, and special permissions for one KB."""
+    try:
+        _authorization_store().require_manage(actor, knowledge_base_id, permission="kb.manage_roles")
+    except AuthorizationDenied as error:
+        raise _authorization_error(error) from error
     _, kb = _load_configured_knowledge_base(knowledge_base_id)
     configured_sources = [
         {"id": source.id, "adapter": source.adapter, "ref": source.ref}
@@ -2138,9 +2148,13 @@ def assign_knowledge_base_role(
     knowledge_base_id: str, user_id: str, payload: RoleAssignmentRequest, request: Request,
     actor: Principal = Depends(_authenticated_principal),
 ) -> dict:
-    _, kb = _load_configured_knowledge_base(knowledge_base_id)
     _, csrf_cookie_name = _auth_cookie_names(request)
     _check_auth_csrf(request, csrf_cookie_name)
+    try:
+        _authorization_store().require_manage(actor, knowledge_base_id, permission="kb.manage_roles")
+    except AuthorizationDenied as error:
+        raise _authorization_error(error) from error
+    _, kb = _load_configured_knowledge_base(knowledge_base_id)
     if not re.fullmatch(r"user_[0-9a-f]{32}", user_id):
         raise HTTPException(status_code=404, detail={"code": "USER_NOT_FOUND"})
     try:
@@ -2157,9 +2171,13 @@ def revoke_knowledge_base_role(
     knowledge_base_id: str, user_id: str, role: str, request: Request,
     actor: Principal = Depends(_authenticated_principal),
 ) -> dict:
-    _load_configured_knowledge_base(knowledge_base_id)
     _, csrf_cookie_name = _auth_cookie_names(request)
     _check_auth_csrf(request, csrf_cookie_name)
+    try:
+        _authorization_store().require_manage(actor, knowledge_base_id, permission="kb.manage_roles")
+    except AuthorizationDenied as error:
+        raise _authorization_error(error) from error
+    _load_configured_knowledge_base(knowledge_base_id)
     if not re.fullmatch(r"user_[0-9a-f]{32}", user_id):
         raise HTTPException(status_code=404, detail={"code": "USER_NOT_FOUND"})
     try:
@@ -2176,11 +2194,15 @@ def grant_raw_source_read(
     knowledge_base_id: str, user_id: str, raw_source_id: str, payload: RawGrantRequest,
     request: Request, actor: Principal = Depends(_authenticated_principal),
 ) -> dict:
+    _, csrf_cookie_name = _auth_cookie_names(request)
+    _check_auth_csrf(request, csrf_cookie_name)
+    try:
+        _authorization_store().require_manage(actor, knowledge_base_id, permission="kb.manage_raw_grants")
+    except AuthorizationDenied as error:
+        raise _authorization_error(error) from error
     _, kb = _load_configured_knowledge_base(knowledge_base_id)
     if raw_source_id not in {source.id for source in kb.raw_sources}:
         raise HTTPException(status_code=404, detail={"code": "RAW_SOURCE_NOT_ALLOWLISTED"})
-    _, csrf_cookie_name = _auth_cookie_names(request)
-    _check_auth_csrf(request, csrf_cookie_name)
     if not re.fullmatch(r"user_[0-9a-f]{32}", user_id):
         raise HTTPException(status_code=404, detail={"code": "USER_NOT_FOUND"})
     try:
@@ -2201,11 +2223,15 @@ def revoke_raw_source_read(
     reason: str = Query(..., min_length=1, max_length=1000),
     actor: Principal = Depends(_authenticated_principal),
 ) -> dict:
+    _, csrf_cookie_name = _auth_cookie_names(request)
+    _check_auth_csrf(request, csrf_cookie_name)
+    try:
+        _authorization_store().require_manage(actor, knowledge_base_id, permission="kb.manage_raw_grants")
+    except AuthorizationDenied as error:
+        raise _authorization_error(error) from error
     _, kb = _load_configured_knowledge_base(knowledge_base_id)
     if raw_source_id not in {source.id for source in kb.raw_sources}:
         raise HTTPException(status_code=404, detail={"code": "RAW_SOURCE_NOT_ALLOWLISTED"})
-    _, csrf_cookie_name = _auth_cookie_names(request)
-    _check_auth_csrf(request, csrf_cookie_name)
     if not re.fullmatch(r"user_[0-9a-f]{32}", user_id):
         raise HTTPException(status_code=404, detail={"code": "USER_NOT_FOUND"})
     try:
@@ -2223,9 +2249,13 @@ def grant_special_knowledge_base_permission(
     knowledge_base_id: str, user_id: str, payload: SpecialPermissionRequest,
     request: Request, actor: Principal = Depends(_authenticated_principal),
 ) -> dict:
-    _load_configured_knowledge_base(knowledge_base_id)
     _, csrf_cookie_name = _auth_cookie_names(request)
     _check_auth_csrf(request, csrf_cookie_name)
+    try:
+        _authorization_store().require_manage(actor, knowledge_base_id, require_system_admin=True)
+    except AuthorizationDenied as error:
+        raise _authorization_error(error) from error
+    _load_configured_knowledge_base(knowledge_base_id)
     if not re.fullmatch(r"user_[0-9a-f]{32}", user_id):
         raise HTTPException(status_code=404, detail={"code": "USER_NOT_FOUND"})
     try:
@@ -2246,9 +2276,13 @@ def revoke_special_knowledge_base_permission(
     reason: str = Query(..., min_length=1, max_length=1000),
     actor: Principal = Depends(_authenticated_principal),
 ) -> dict:
-    _load_configured_knowledge_base(knowledge_base_id)
     _, csrf_cookie_name = _auth_cookie_names(request)
     _check_auth_csrf(request, csrf_cookie_name)
+    try:
+        _authorization_store().require_manage(actor, knowledge_base_id, require_system_admin=True)
+    except AuthorizationDenied as error:
+        raise _authorization_error(error) from error
+    _load_configured_knowledge_base(knowledge_base_id)
     if not re.fullmatch(r"user_[0-9a-f]{32}", user_id):
         raise HTTPException(status_code=404, detail={"code": "USER_NOT_FOUND"})
     try:

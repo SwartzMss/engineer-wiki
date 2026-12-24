@@ -134,7 +134,7 @@ export async function fetchDeepQueryStatus(
 }
 
 export async function fetchSkillStatus(signal?: AbortSignal): Promise<SkillDiscovery> {
-  const response = await fetch('/api/v1/skills', { signal, cache: 'no-store' });
+  const response = await sessionFetch('/api/v1/skills', { signal, cache: 'no-store' });
   if (!response.ok) throw await readApiError(response);
   return await response.json() as SkillDiscovery;
 }
