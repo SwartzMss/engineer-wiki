@@ -1,5 +1,7 @@
 # Phase 0 跨仓库验收
 
+> **[历史迁移归档 — 已完成]** 本文记录早期三仓合并至 Monorepo 期间的迁移步骤与基线验收，仅供历史追溯；当前最新部署与架构请以根 `README.md`、`docs/architecture.md` 及 `docs/deployment.md` 为准。
+
 ## 目标
 
 在三个旧仓库仍保持独立的情况下，用 Monorepo 中同一份共享样例验证 Wiki Validator、Markdown Web 读取、Parser CLI / Python API、Web DeepQuery Evidence 和旧版 TRAE Skill 发现行为。这里是迁移前基线，不代表业务代码已经迁入 Monorepo。

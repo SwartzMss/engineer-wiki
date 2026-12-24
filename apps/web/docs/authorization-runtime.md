@@ -20,11 +20,13 @@
 - Query and DeepQuery Workers resolve the persisted Run owner back to an enabled local Principal. They recheck current KB / Raw grants and the current configuration during execution checkpoints. A revoked grant or changed Raw allow-list stops the Worker. Legacy browser-owned queued Runs and DeepQuery Runs without a valid authorization snapshot fail closed.
 - DeepQuery parent context is owner-scoped. The parent and every ancestor in the investigation chain must belong to the same Principal, use the same Wiki Snapshot, and contain a valid Raw Source authorization snapshot consistent with their stored result. Parent Raw grants are rechecked before their context is reused.
 
-## Deliberate boundary of this PR
+## Current runtime status (Published Snapshots & Manifests)
 
-The current Web Reader still reads the configured Wiki directory directly. The runtime does **not yet** have the production Head, immutable Snapshot Dependency Manifest, or Snapshot Visibility Manifest read path described in the architecture contracts. Therefore this change cannot determine whether an individual existing Wiki Snapshot contains Raw-derived content, nor can it enforce the documented `source_intersection` / `kb_readers` visibility policy for that content.
+The production Head (`knowledge_base_heads`), immutable Snapshot Artifact Store, Dependency / Visibility Manifests, and Candidate / Review / Publish / Rollback APIs are now **fully implemented**.
 
-Until the Head + Dependency / Visibility Manifest implementation in the release work (#7 and #8) is complete, `kb.read` is the effective access boundary for the configured Wiki directory. Do not interpret a Reader grant as proof that Raw-derived Wiki content has been declassified. The Candidate / Review / Publish artifact APIs are also not implemented by this PR, so their authorization remains part of the subsequent production-release work.
+- Reader, Search, Graph, Query, DeepQuery, and Release history resolve the immutable Published Snapshot and its Visibility Manifest (`kb_readers`, `source_intersection`, or `quarantined`).
+- Under `source_intersection`, readers must hold `kb.read` plus `raw.read` for every Raw Source in the Snapshot's Dependency Manifest; `quarantined` Snapshots fail closed for normal reading.
+- System-level special permissions (`kb.declassify`, `kb.dependency.reduce`) can only be granted or revoked by a system administrator; non-system KB admins cannot self-grant `raw.read` or non-reader roles.
 
 ## Follow-up acceptance
 

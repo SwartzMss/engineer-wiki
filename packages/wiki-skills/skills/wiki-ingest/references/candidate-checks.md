@@ -39,7 +39,7 @@ python scripts/validate.py <candidate-wiki-root> --json
 1. Markdown 文件可读取，内部链接和索引链接有效。
 2. 空 Markdown 文件由脚本报告为 Warning；占位页面、重复页面和知识组织质量由 AI Review 判断，不能伪装成确定性检查。
 3. 重要结论附近有 Evidence 引用；脚本检查脚注引用 / 定义完整性和 Evidence 字段格式，是否应有 Evidence 以及 Evidence 是否支持陈述由 AI Review 判断。
-4. 按[Evidence 规则](../skills/wiki-lint/references/lint-rules.md#evidence)核对脚注。每条 Evidence 都应解析到唯一 Source、不可变 Revision 和精确 Locator。
+4. 按[Evidence 规则](lint-rules.md#evidence)核对脚注。每条 Evidence 都应解析到唯一 Source、不可变 Revision 和精确 Locator。
 5. Locator 格式符合对应 Adapter 约定；DOCX 使用 `document.block(path#block-locator)`，并检查 `file_sha256` 与 `parser_version`；有能力时运行 `engineer-wiki-document parse <file>`，确认原始 SHA-256、解析器版本和 block Locator 均匹配。旧版 .doc、.pdf 的历史引用，以及 CLI 不可用或解析失败的引用，标记未验证，不得判为 PASS。若命令不在 PATH，使用已安装该包的 Python 环境执行 `-m engineer_wiki_document parse <file>`。
 6. 来源版本、页面 Evidence 和 `sources.yaml` 登记之间没有明显不一致；页面 Evidence 可以引用其实际使用的历史 Revision，但不得被误报为当前版本证据。
 7. 不把当前代码、设计意图、测试结果和其他说明资料混为同一种证据。

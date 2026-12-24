@@ -28,11 +28,11 @@ source=<source-id-or-stable-location>; revision=<immutable-revision>; locator=<a
 
 ## 确定性检查器
 
-执行 `skills/wiki-lint/scripts/validate.py`，不依赖第三方 Python 包：
+从当前 Skill 目录执行 `scripts/validate.py`（仓库内规范路径为 `packages/wiki-skills/skills/wiki-lint/scripts/validate.py`），不依赖第三方 Python 包：
 
 ```bash
-python skills/wiki-lint/scripts/validate.py <candidate-wiki-root> --json
-python skills/wiki-lint/scripts/validate.py <candidate-wiki-root> --base <base-wiki-root> --json
+python scripts/validate.py <candidate-wiki-root> --json
+python scripts/validate.py <candidate-wiki-root> --base <base-wiki-root> --json
 ```
 
 - 退出码 `0`：结构检查 PASS；`1`：发现结构 / 格式问题；`2`：快照无法完整计算，检查 BLOCKED。
@@ -43,5 +43,5 @@ python skills/wiki-lint/scripts/validate.py <candidate-wiki-root> --base <base-w
 - `evidence_content_status=NOT_CHECKED` 是有意的边界：脚本不访问 Raw，不验证历史 Revision 是否仍可读取，不验证 DOCX block Locator，也不判断 Evidence 是否支持陈述。上述内容必须由来源核验和 AI Review 完成。
 - 当前 `sources.yaml` 解析器只支持本仓库定义的最小 block 结构（`schema_version: 1`、`sources:`、每项 `id/adapter/location/revision`）；不支持 YAML anchor、alias、flow collection 或任意 YAML 扩展。遇到不支持的语法会报错，不静默猜测。
 
-检查器的自动化测试位于 `tests/test_wiki_lint_validator.py)，固定输入位于 `tests/fixtures/wiki-lint/`。CI 在 Ubuntu / Windows 和 Python 3.10 / 3.12 上运行。
+检查器的自动化测试位于 `tests/test_wiki_lint_validator.py`，固定输入位于 `tests/fixtures/wiki-lint/`。CI 在 Ubuntu / Windows 和 Python 3.11 / 3.12 / 3.13 上运行。
 

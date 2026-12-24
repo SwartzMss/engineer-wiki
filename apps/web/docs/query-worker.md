@@ -73,7 +73,7 @@ DeepQuery 使用与 `engineer-wiki-document` CLI 相同的 Document Parser 实�
 - Raw Catalog 仍只登记原始文件路径、大小和 Git Blob SHA / filesystem SHA-256，不在建索引时解析文档。
 - 搜索阶段只解析符合查询范围的 DOCX 候选文件，返回原始文件路径、文档格式、段落或表格 Locator 和有限片段。
 - Agent 请求读取后，Worker 从固定 Git Blob 或经过 SHA-256 复核的 filesystem 文件读取原始字节，再解析为结构化 JSON，放入 `./raw/documents/<source-id>/<path-hash>.json`。Manifest 记录原始文件 SHA-256、解析文件 SHA-256、解析器版本和 `materialized_path`。
-- Agent 必须读取已加载条目的 `materialized_path`，从 `blocks[]` 中核对 `locator`、`kind` 和 `text`。文档引用使用原始 Locator（如 `paragraph:12`、`table:2/row:3/cell:1`、`page:4`），不能把解析 JSON 的行号当作原文位置。
+- Agent 必须读取已加载条目的 `materialized_path`，从 `blocks[]` 中核对 `locator`、`kind` 和 `text`。文档引用使用原始 Locator（如 `paragraph:12`、`table:2/row:3/cell:1`、`section:1/header/paragraph:1`），不能把解析 JSON 的行号当作原文位置。
 - Evidence Contract 同时校验原始文件 SHA-256、解析内容摘要、解析器版本和 Locator 唯一性；预览内容来自服务端解析结果。普通 UTF-8 文件仍使用行号校验。
 - 每个原始文档和解析后 JSON 都受 64 MiB 单文件限制；单次 Run 的累计物化预算按实际进入 ACP View 的字节数计算。超过限制时明确失败，不静默截断。
 - DOCX 解析正文段落、标题样式、表格单元格及可读取的页眉和页脚。搜索跳过旧版 .doc 与 .pdf，显式读取这些文件会返回格式不支持。
@@ -109,7 +109,7 @@ DeepQuery 的模型输出只被视为不可信候选证据。Worker 在发布结
 - `source_id` 必须属于本轮授权 Manifest，`revision` 必须与该来源固定 Revision 完全一致（Git 为 Commit SHA，Filesystem 为 inventory SHA-256）。
 - `path` 必须精确匹配本轮 Catalog，且对应文件必须已经在本轮 ACP View 中物化；普通文本位于 `sources/<source-id>/`，文档解析 JSON 位于 `documents/<source-id>/`。拒绝绝对路径、路径穿越、符号链接、来源目录逃逸和索引外文件。
 - 普通文本的物化文件大小与 SHA-256 必须与本轮 Manifest 一致；Git 原始文件在物化时还必须通过固定 Tree 中的 Blob SHA 校验。DOCX 必须同时校验原始文件 SHA-256、解析 JSON SHA-256、解析器版本和原文 block Locator 唯一性。
-- 普通 UTF-8 文件使用行号：从 1 开始，必须同时提供起止行，或同时为空表示文件级引用；行范围必须在真实文件行数内，单条最多 200 行。文档引用必须使用 `locator`（如 `paragraph:12`、`table:2/row:3/cell:1`、`page:4`），且 `line_start` / `line_end` 都为 null。
+- 普通 UTF-8 文件使用行号：从 1 开始，必须同时提供起止行，或同时为空表示文件级引用；行范围必须在真实文件行数内，单条最多 200 行。文档引用必须使用 `locator`（如 `paragraph:12`、`table:2/row:3/cell:1`、`section:1/header/paragraph:1`），且 `line_start` / `line_end` 都为 null。
 - 拒绝重复引用。每条通过校验的引用由服务端生成稳定 `evidence_id`，并记录原始 `file_sha256`、`parser_version`（文档）、`locator` 或 `line_count`、`verified=true`。
 - `PASS` 必须包含至少一条已验证引用。任一引用无法绑定到本轮固定 Revision 和已物化文件时，整份结果失败关闭，不发布部分验证结果。
 
@@ -117,14 +117,14 @@ Evidence Contract 证明 Locator 指向本轮固定快照中的确切文件及�
 
 ### DeepQuery 多轮追问
 
-DeepQuery 追问不是恢复同一个 ACP Session，而是创建一个新的 DeepQuery Run，并通过 \x60parent_run_id\x60 绑定上一轮已完成结果：
+DeepQuery 追问不是恢复同一个 ACP Session，而是创建一个新的 DeepQuery Run，并通过 `parent_run_id` 绑定上一轮已完成结果：
 - 只允许追问同一 Knowledge Base、同一 Wiki Snapshot 下已完成的 DeepQuery Run；跨知识库、未完成结果、快照变化和超过 8 轮的链路均拒绝。
-- Run Store 将 \x60parent_run_id\x60 保存在请求中，形成不可变的调查链。Worker 从服务端 Run Store 读取父轮问题、结论、Raw Catalog Snapshot 元信息及 Evidence ID，不接受客户端自行提交历史上下文。
+- Run Store 将 `parent_run_id` 保存在请求中，形成不可变的调查链。Worker 从服务端 Run Store 读取父轮问题、结论、Raw Catalog Snapshot 元信息及 Evidence ID，不接受客户端自行提交历史上下文。
 - 每轮使用独立 ACP Session 和全新隔离工作目录；Wiki Snapshot 保持不变，Raw Source 在本轮重新固定 Revision。因此若 Raw Source 已变化，新轮次会明确使用新的 Revision。
 - 父轮结论与 Evidence 作为历史上下文传入 Skill。历史 Evidence 只保留溯源关系，不能冒充本轮证据；模型必须从本轮 Raw Catalog 重新定位并请求文件；只有本轮实际物化且经服务端重新验证的 Locator 才可进入本轮 citations。
-- 前端保留当前页面内的历史轮次和结论摘要；每轮仍有独立 Run、事件和证据记录。刷新后可通过 Run Store 中的 \x60parent_run_id\x60 恢复链路关系。
+- 前端保留当前页面内的历史轮次和结论摘要；每轮仍有独立 Run、事件和证据记录。刷新后可通过 Run Store 中的 `parent_run_id` 恢复链路关系。
 
-独立调查请求必须先获取当前 Wiki 快照 ID，再提交 DeepQuery Run；追问请求在 \x60input\x60 中额外传入父轮 \x60parent_run_id\x60：
+独立调查请求必须先获取当前 Wiki 快照 ID，再提交 DeepQuery Run；追问请求在 `input` 中额外传入父轮 `parent_run_id`：
 
 
 ```json
@@ -168,7 +168,7 @@ traecli --sandbox read-only --permission-mode default acp serve
 
 ## 运行边界
 
-Web 和 Worker 按可信本机单用户模式运行。Worker 使用 TRAE 的只读参数；ACP 客户端通过 reject 选项拒绝额外授权。Prompt 也要求 Agent 不运行 shell / 终端命令，但这只是模型行为约束，不构成安全边界。
+Web 和 Worker 通过内置 Local Account Authentication（Argon2id + 服务端 Session + CSRF + KB Role / Raw Grant RBAC）执行多用户权限隔离；支持多 Agent Runtime（`trae-acp`、`claude-acp`、`codex-acp`、`custom-acp`，详见 [部署与运维手册](../../docs/deployment.md)）。DeepQuery 与 Production Worker 同时支持 `search`、`code_intel`（只读代码图谱符号/调用链/影响导航）与 `need_files` 多轮协议。Worker 使用只读沙箱参数并通过 ACP 客户端拒绝额外授权。Prompt 也要求 Agent 不运行 shell / 终端命令，但这只是模型行为约束，不构成操作系统级安全边界。
 
 TRAE 实际可访问的目录和网络由本机 CLI、操作系统以及用户配置决定。请核对本机 TRAE 的 MCP、插件和 Hooks，只接入授权给当前 TRAE 账号处理的 Wiki。需要强隔离的环境应另行验证操作系统级文件与网络边界。
 

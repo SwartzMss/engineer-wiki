@@ -1,6 +1,10 @@
-# `packages/wiki-code-intel` — Code Intelligence PoC (Issue #14)
+# `packages/wiki-code-intel` — Code Intelligence & Concept Discovery
 
-面向 [Issue #14](https://github.com/SwartzMss/engineer-wiki/issues/14) 的轻量级、可自托管 **Code Intelligence & Concept Discovery PoC**。
+轻量级、零外部依赖、可自托管的 **Code Intelligence & Concept Discovery** 引擎（起源于 [Issue #14](https://github.com/SwartzMss/engineer-wiki/issues/14)），现已完整集成进：
+
+- **Web DeepQuery & Production Worker**：通过只读 `code_intel` 协议轮次（`find_symbol` / `get_callers` / `get_callees` / `trace` / `impact` / `list_concepts`）提供固定 Revision 的跨文件导航，Git 来源使用分批 `git cat-file --batch` 构建并按 KB 缓存于 `<workspace_root>/runtime/state/code-intel/`。
+- **Raw Revision Impact Analysis**：将变更文件沿调用图与候选概念保守传播至受影响 Wiki 页面。
+- **MCP Server（`engineer-wiki-mcp`）**：通过 `wiki_code_intel` 工具在服务端强制 `kb.read` + `raw.read` 授权后向外部 IDE Agent 提供只读代码图谱查询。
 
 ## 设计边界（遵循 Issue #14 原则）
 

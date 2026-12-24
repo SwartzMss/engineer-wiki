@@ -79,7 +79,7 @@ npm --prefix apps/web/frontend ci
 
 ## 核心文档导航
 
-- [Web 工作台配置、运维与离线安装](apps/web/README.md)
+- [部署、环境变量、MCP 与排障手册](docs/deployment.md) · [Web 工作台配置与离线安装](apps/web/README.md)
 - [架构设计](docs/architecture.md) · [数据契约与迁移](docs/data-contracts.md)
 - [审核与发布](docs/review-center.md) · [来源变更影响分析](docs/source-impact.md)
 - [实机验收清单](apps/web/docs/acceptance.md) · [Monorepo 迁移记录](docs/migration/repository-inventory.md)

@@ -1,5 +1,7 @@
 # Web 实例配置与数据隔离
 
+> **当前实现状态说明**：本文第 2–3 节描述的是演进目标配置契约。当前 `main` 实现中，`apps/web/config.yaml` 采用 `extra="forbid"` 严格校验，**暂不支持 `runtime_root` 字段**（填写会触发校验错误）；运行数据统一落在 `<workspace_root>/runtime/`（含 `state/runs.sqlite3`、`artifacts/`、`jobs/`、`indexes/`）。`--config <path>` 当前已由 `engineer-wiki-doctor` 与 `engineer-wiki-mcp` 支持，Web API 与 Worker 仍默认读取 `apps/web/config.yaml`。完整当前配置与环境变量见 [部署与运维手册](../deployment.md)。
+
 ## 1. 决策
 
 第一阶段采用**单实例部署模型**：一个 Web 进程使用一份实例配置，可以管理该实例配置中登记的多个 Knowledge Base。相同程序版本可以部署在不同机器，每个实例独立读取本地 Wiki / Raw Sources，并写入自己的运行数据。

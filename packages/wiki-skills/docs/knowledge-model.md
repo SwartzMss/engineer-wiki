@@ -83,6 +83,7 @@ Evidence 应靠近它支持的陈述。推荐使用 Markdown 脚注，保持人�
 该接口的设计目标是保证唤醒请求可重入。[^ev-002]
 
 [^ev-002]: source=design-docs; revision=sha256:<inventory-digest>; locator=filesystem.line_range(power/design.md#L12-L27); kind=design-intent
+```
 
 DOCX 表格证据示例：
 
@@ -90,7 +91,6 @@ DOCX 表格证据示例：
 电源管理要求包含 500 ms 的超时约束。[^ev-003]
 
 [^ev-003]: source=design-docs; revision=sha256:<inventory-digest>; locator=document.block(power/design.docx#table:2/row:3/cell:1); file_sha256=<original-file-sha256>; parser_version=1.0.0; kind=design-intent
-```
 ```
 
 最小格式为：

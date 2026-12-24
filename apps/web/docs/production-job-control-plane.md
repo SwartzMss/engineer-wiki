@@ -13,15 +13,15 @@
 - Freeze Intent 的 PREPARING / FROZEN / COMMITTED / ABORTED / SUPERSEDED 状态。
 - Candidate 唯一约束，以及四类不可变报告的版本绑定；Source Verification BLOCKED 不会丢弃 Candidate，而是保留为待审核候选并阻断后续批准。
 
-## 明确未在本 PR 暴露
+## 后续已补齐的能力（历史 PR #18 边界说明）
 
-- Web 创建 Job 的公开 API / UI。
-- Raw Revision Set 与 Skill Fingerprint 的生产计算服务。
-- Production Worker 的 ACP 进程监督、隔离工作区创建和 Artifact Store 复制。
-- Snapshot / Dependency / Visibility Manifest 的实际冻结实现。
-- Lint、Source Verification、AI Review 的报告生成器。
+PR #18 阶段曾暂未暴露以下能力，现均已在 `main` 分支完整落地：
 
-这些功能必须由后续实现通过可信服务调用本控制面；不能让浏览器自行提交 Raw Revision、Skill Fingerprint 或候选摘要。特别是 Job 创建依赖 #7 提供的正式 Head，生产输入版本依赖 #6 的 Raw ACL / Revision 契约。当前没有这些可信服务时，Job Store 返回明确的 KB_NOT_IMPORTED，而不是从可变 Wiki 目录猜测基线。
+- Web 创建 Job 的公开 API / UI（`ProductionWorkspace` 与 `POST /api/v1/knowledge-bases/{kb}/production-jobs`）。
+- Raw Revision Set 与 Skill Fingerprint 的服务端计算。
+- Production Worker 的 ACP 进程监督、隔离工作区创建、Artifact Store 冻结与 Re-import Reconciler。
+- Snapshot / Dependency / Visibility Manifest 的不可变冻结与发布/回滚闭环。
+- Lint、Source Verification、AI Review、Agent Runtime 四类不可变报告生成器。
 
 ## 并发与恢复规则
 

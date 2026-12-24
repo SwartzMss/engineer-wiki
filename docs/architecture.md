@@ -274,7 +274,7 @@ Candidate 的状态与 Job 状态独立：Job delivered 后 Candidate 进入 pen
 
 身份认证和授权策略分离：
 
-- Authentication Adapter 将可信登录态映射为不可由客户端伪造的 principal_id。v1 采用 Engineer Wiki 内置 Local Account Provider（用户名 / 密码），具体生命周期、Session、密码存储与安全验收见 [Local Account Authentication](local-authentication.md)。
+- Authentication Adapter 将可信登录态映射为不可由客户端伪造的 principal_id。v1 采用 Engineer Wiki 内置 Local Account Provider（用户名 / 密码），具体生命周期、Session、密码存储与安全验收见 [Local Account Authentication](architecture/local-authentication.md)。
 - KB Role 控制知识库读取、导入、生产、审核、发布和管理操作。
 - Raw Source Grant 单独控制每个 Principal 能否读取某个 KB 下的某个 Raw Source。
 - 有效 Raw 权限 = 实例配置明确登记的 Raw Source 上限 ∩ Principal 的 Raw Grant。
@@ -323,7 +323,7 @@ Candidate 的状态与 Job 状态独立：Job delivered 后 Candidate 进入 pen
 
 ### 10.1 Raw Revision 影响分析（Issue #10）
 
-正式 Snapshot 的 Dependency Manifest 已固定每个页面的 Evidence Source / Revision / Locator。维护者可通过 Raw Revision 影响分析，将当前本地 Raw Source 与正式版本引用的历史 Revision 比较，并定位到具体 Wiki 页面及引用段落。Git 使用历史 Commit Tree 的文件 Blob SHA；Filesystem 只有在 Evidence 记录 \`file_sha256\` 时才能精确比较，历史内容不可恢复或覆盖不足时必须显示 unknown。
+正式 Snapshot 的 Dependency Manifest 已固定每个页面的 Evidence Source / Revision / Locator。维护者可通过 Raw Revision 影响分析，将当前本地 Raw Source 与正式版本引用的历史 Revision 比较，并定位到具体 Wiki 页面及引用段落。Git 使用历史 Commit Tree 的文件 Blob SHA；Filesystem 只有在 Evidence 记录 `file_sha256` 时才能精确比较，历史内容不可恢复或覆盖不足时必须显示 unknown。
 
 影响分析是只读操作，不自动 fetch 远程 Git、不修改正式 Wiki 或 Raw Source。维护者可选择受影响 / 未知页面创建普通 Update Production Job；提交时同时携带分析所绑定的 Snapshot ID、Release Sequence 和各 Raw Source 当前 Revision，服务端重新构建 Raw Catalog 并校验来源版本，变化时返回 `RAW_REVISION_CHANGED`；Job 事务内再检查 Head 未变化，否则返回 `HEAD_CHANGED`，要求重新分析。任务继续使用现有 Snapshot、Evidence 核验、Candidate、Review 和 Release 流程。详细状态、权限与限制见 [Raw Revision Impact Analysis](source-impact.md)。
 
