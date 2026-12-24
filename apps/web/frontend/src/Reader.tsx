@@ -1,4 +1,5 @@
 import ConversationWorkspace from './ConversationWorkspace';
+import KnowledgeBaseInitWizard from './KnowledgeBaseInitWizard';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { SafeMarkdown } from './SafeMarkdown';
@@ -9,12 +10,13 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
-import { fetchReleaseHistory, fetchWikiPage, fetchWikiSnapshot } from './api';
+import { ApiError, fetchReleaseHistory, fetchWikiPage, fetchWikiSnapshot } from './api';
 import type { ReleaseRecord } from './api';
 import type { WikiSnapshot, WikiPage, WikiPageSummary } from './types';
 
 interface ReaderProps {
   knowledgeBaseId: string;
+  onOpenProduction?: () => void;
 }
 
 function pageFromUrl(): string | null {
@@ -148,7 +150,7 @@ function MarkdownContent({
 }
 
 
-export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
+export default function ReaderView({ knowledgeBaseId, onOpenProduction }: ReaderProps) {
   const articleDialog = useRef<HTMLDialogElement>(null);
   const [snapshot, setSnapshot] = useState<WikiSnapshot | null>(null);
   const [auditRelease, setAuditRelease] = useState<ReleaseRecord | null>(null);
@@ -157,10 +159,12 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
   const [snapshotLoading, setSnapshotLoading] = useState(true);
   const [pageLoading, setPageLoading] = useState(false);
   const [snapshotError, setSnapshotError] = useState<string | null>(null);
+  const [snapshotErrorCode, setSnapshotErrorCode] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
   const loadSnapshot = async (signal?: AbortSignal) => {
     setSnapshotLoading(true);
     setSnapshotError(null);
+    setSnapshotErrorCode(null);
     try {
       const result = await fetchWikiSnapshot(knowledgeBaseId, signal);
       setSnapshot(result);
@@ -174,6 +178,7 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
       setSnapshot(null);
       setSelectedPageId(null);
       setSnapshotError(error instanceof Error ? error.message : '无法读取 Wiki 快照');
+      setSnapshotErrorCode(error instanceof ApiError ? (error.code ?? null) : null);
     } finally {
       if (!signal?.aborted) setSnapshotLoading(false);
     }
@@ -289,7 +294,7 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
 
   return (
     <>
-      <main className="workspace-content workspace-content--chat">
+      <main className={`workspace-content${snapshotErrorCode === 'KB_NOT_IMPORTED' ? '' : ' workspace-content--chat'}`}>
         <header className="workspace-panel-heading workspace-page-heading conversation-heading">
           <h1 id="conversation-heading">对话</h1>
           <button className="icon-button" type="button" onClick={() => void loadSnapshot()}
@@ -297,7 +302,13 @@ export default function ReaderView({ knowledgeBaseId }: ReaderProps) {
             <RefreshCw size={16} aria-hidden="true" className={snapshotLoading ? 'spin' : ''} />
           </button>
         </header>
-        {snapshotError ? (
+        {snapshotErrorCode === 'KB_NOT_IMPORTED' ? (
+          <KnowledgeBaseInitWizard
+            knowledgeBaseId={knowledgeBaseId}
+            onInitialized={() => void loadSnapshot()}
+            onOpenProduction={onOpenProduction}
+          />
+        ) : snapshotError ? (
           <p className="workspace-notice" role="alert">{snapshotError}</p>
         ) : snapshot ? (
           <ConversationWorkspace knowledgeBaseId={knowledgeBaseId} snapshotId={snapshot.snapshot_id}

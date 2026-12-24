@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Activity, Ban, ClipboardList, Play, RefreshCw } from 'lucide-react';
 import {
+  ApiError,
   cancelProductionJob,
   createProductionJob,
   fetchProductionJobEvents,
@@ -38,7 +39,13 @@ function statusClass(status: string): string {
   return 'production-status';
 }
 
-export default function ProductionWorkspace({ knowledgeBaseId }: { knowledgeBaseId: string }) {
+export default function ProductionWorkspace({
+  knowledgeBaseId,
+  onOpenInit,
+}: {
+  knowledgeBaseId: string;
+  onOpenInit?: () => void;
+}) {
   const [jobs, setJobs] = useState<ProductionJob[]>([]);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [events, setEvents] = useState<ProductionJobEvent[]>([]);
@@ -49,6 +56,7 @@ export default function ProductionWorkspace({ knowledgeBaseId }: { knowledgeBase
   const [submitting, setSubmitting] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const selectedJob = useMemo(
@@ -109,6 +117,7 @@ export default function ProductionWorkspace({ knowledgeBaseId }: { knowledgeBase
     if (!goal.trim()) return;
     setSubmitting(true);
     setError(null);
+    setErrorCode(null);
     setNotice(null);
     try {
       const created = await createProductionJob({
@@ -130,6 +139,7 @@ export default function ProductionWorkspace({ knowledgeBaseId }: { knowledgeBase
       await loadJobs();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '创建生产任务失败');
+      setErrorCode(cause instanceof ApiError ? (cause.code ?? null) : null);
     } finally {
       setSubmitting(false);
     }
@@ -179,7 +189,16 @@ export default function ProductionWorkspace({ knowledgeBaseId }: { knowledgeBase
         </button>
       </header>
 
-      {error && <p className="production-notice is-error" role="alert">{error}</p>}
+      {error && (
+        <div className="production-notice is-error" role="alert">
+          <span>{error}</span>
+          {errorCode === 'KB_NOT_IMPORTED' && onOpenInit && (
+            <button type="button" className="init-wizard-secondary" onClick={onOpenInit} style={{ marginInlineStart: '0.75rem' }}>
+              前往初始化知识库
+            </button>
+          )}
+        </div>
+      )}
       {notice && <p className="production-notice" role="status">{notice}</p>}
 
       <div className="production-layout">

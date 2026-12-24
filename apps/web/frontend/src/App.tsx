@@ -185,8 +185,20 @@ export default function App() {
           : activeTab === 'impact'
             ? <RawImpactAnalysis key={selected.knowledge_base_id} knowledgeBaseId={selected.knowledge_base_id} />
             : activeTab === 'production'
-              ? <ProductionWorkspace key={selected.knowledge_base_id} knowledgeBaseId={selected.knowledge_base_id} />
-              : <ReaderView key={selected.knowledge_base_id} knowledgeBaseId={selected.knowledge_base_id} />
+              ? (
+                <ProductionWorkspace
+                  key={selected.knowledge_base_id}
+                  knowledgeBaseId={selected.knowledge_base_id}
+                  onOpenInit={() => selectTab('reader')}
+                />
+              )
+              : (
+                <ReaderView
+                  key={selected.knowledge_base_id}
+                  knowledgeBaseId={selected.knowledge_base_id}
+                  onOpenProduction={() => selectTab('production')}
+                />
+              )
       ) : loading ? (
         <p className="workspace-notice" role="status">正在打开知识库…</p>
       ) : !error && (

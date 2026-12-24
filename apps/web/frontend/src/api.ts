@@ -2,6 +2,9 @@ import type {
   GraphRequest,
   GraphResponse,
   KnowledgeBaseCatalog,
+  KnowledgeBaseInitPreview,
+  KnowledgeBaseInitRequestPayload,
+  KnowledgeBaseInitResult,
   WikiSnapshot,
   SearchResponse,
   WikiPage,
@@ -974,4 +977,32 @@ export async function publishReviewCandidate(
   );
   if (!response.ok) throw await readApiError(response);
   return await response.json();
+}
+
+export async function fetchKnowledgeBaseInitPreview(
+  knowledgeBaseId: string,
+  signal?: AbortSignal,
+): Promise<KnowledgeBaseInitPreview> {
+  const response = await sessionFetch(
+    '/api/v1/admin/knowledge-bases/' + encodeURIComponent(knowledgeBaseId) + '/init-preview',
+    { signal, cache: 'no-store' },
+  );
+  if (!response.ok) throw await readApiError(response);
+  return await response.json() as KnowledgeBaseInitPreview;
+}
+
+export async function initializeKnowledgeBase(
+  knowledgeBaseId: string,
+  payload: KnowledgeBaseInitRequestPayload,
+): Promise<KnowledgeBaseInitResult> {
+  const response = await sessionFetch(
+    '/api/v1/admin/knowledge-bases/' + encodeURIComponent(knowledgeBaseId) + '/init',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!response.ok) throw await readApiError(response);
+  return await response.json() as KnowledgeBaseInitResult;
 }

@@ -63,6 +63,11 @@ from .run_store import (
     RunStoreError,
 )
 from .snapshot_service import InitialImportRequest, SnapshotError, SnapshotService
+from .kb_init_service import (
+    KnowledgeBaseInitRequest,
+    initialize_knowledge_base,
+    preview_knowledge_base_init,
+)
 from .source_impact import SourceImpactError, analyze_raw_revision_impact
 
 app = FastAPI(
@@ -1033,6 +1038,66 @@ def _require_system_admin(principal: Principal) -> None:
             status_code=403,
             detail={"code": "PERMISSION_DENIED", "permission": "system.admin"},
         )
+
+
+@app.get("/api/v1/admin/knowledge-bases/{knowledge_base_id}/init-preview")
+def preview_init_knowledge_base(
+    knowledge_base_id: str,
+    actor: Principal = Depends(_authenticated_principal),
+) -> dict:
+    """Read-only `wiki-init` preflight discovery for one configured Knowledge Base."""
+    settings, knowledge_base = _load_configured_knowledge_base(knowledge_base_id)
+    if not actor.is_system_admin:
+        _require_kb_permission(actor, knowledge_base_id, "kb.import")
+    try:
+        return preview_knowledge_base_init(
+            knowledge_base,
+            actor,
+            settings.workspace_root,
+            _load_run_store(settings),
+        )
+    except SnapshotError as error:
+        raise HTTPException(
+            status_code=error.status_code,
+            detail={"code": error.code, "message": str(error)},
+        ) from error
+    except (RunStoreError, OSError, sqlite3.Error) as error:
+        raise _run_store_http_error(error) from error
+
+
+@app.post("/api/v1/admin/knowledge-bases/{knowledge_base_id}/init", status_code=201)
+def init_knowledge_base(
+    knowledge_base_id: str,
+    payload: KnowledgeBaseInitRequest,
+    request: Request,
+    actor: Principal = Depends(_authenticated_principal),
+) -> dict:
+    """Deterministically initialize an unimported Knowledge Base (`scaffold` or `existing`)."""
+    _, csrf_cookie_name = _auth_cookie_names(request)
+    _check_auth_csrf(request, csrf_cookie_name)
+    settings, knowledge_base = _load_configured_knowledge_base(knowledge_base_id)
+    if not actor.is_system_admin:
+        _require_kb_permission(actor, knowledge_base_id, "kb.import")
+    try:
+        return initialize_knowledge_base(
+            knowledge_base,
+            actor,
+            settings.workspace_root,
+            _load_run_store(settings),
+            payload,
+        )
+    except IdempotencyConflict as error:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "IDEMPOTENCY_CONFLICT", "message": str(error)},
+        ) from error
+    except SnapshotError as error:
+        raise HTTPException(
+            status_code=error.status_code,
+            detail={"code": error.code, "message": str(error)},
+        ) from error
+    except (RunStoreError, OSError, sqlite3.Error) as error:
+        raise _run_store_http_error(error) from error
 
 
 @app.post("/api/v1/admin/knowledge-bases/{knowledge_base_id}/initial-import", status_code=201)

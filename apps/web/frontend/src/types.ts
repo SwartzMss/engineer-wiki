@@ -285,3 +285,113 @@ export interface GraphRequest {
   snapshotId: string;
   visibilityManifestId?: string;
 }
+
+export type KnowledgeBaseInitMode = 'scaffold' | 'existing';
+
+export interface KnowledgeBaseInitUnsupportedFormat {
+  extension: string;
+  count: number;
+  sample_paths: string[];
+  source_id?: string;
+}
+
+export interface KnowledgeBaseInitRawSource {
+  id: string;
+  adapter: 'git' | 'filesystem';
+  ref: string | null;
+  status: 'ready' | 'unauthorized' | 'error';
+  has_raw_read: boolean;
+  revision: string | null;
+  requested_ref: string | null;
+  ref_resolution: string | null;
+  file_count: number;
+  total_bytes: number;
+  docx_count: number;
+  code_intel_file_count: number;
+  unsupported_formats: KnowledgeBaseInitUnsupportedFormat[];
+  message: string;
+}
+
+export interface KnowledgeBaseInitExistingWiki {
+  directory_exists: boolean;
+  markdown_count: number;
+  total_file_count: number;
+  files: string[];
+  truncated: boolean;
+  error: string | null;
+}
+
+export interface KnowledgeBaseInitCapabilityItem {
+  available: boolean;
+  needed: boolean;
+  version?: string;
+  message: string;
+}
+
+export interface KnowledgeBaseInitSkillItem {
+  status: string;
+  installed: boolean;
+  message: string;
+}
+
+export interface KnowledgeBaseInitPreview {
+  knowledge_base_id: string;
+  display_name: string;
+  configured_path: string;
+  initialized: boolean;
+  head: {
+    current_snapshot_id: string;
+    status: string;
+    release_sequence: number;
+    visibility_mode: string | null;
+  } | null;
+  recommended_mode: KnowledgeBaseInitMode;
+  can_initialize: boolean;
+  blocking_reasons: string[];
+  permissions: {
+    can_import: boolean;
+    can_declassify: boolean;
+    missing_raw_read_sources: string[];
+  };
+  existing_wiki: KnowledgeBaseInitExistingWiki;
+  raw_sources: KnowledgeBaseInitRawSource[];
+  capabilities: {
+    git: KnowledgeBaseInitCapabilityItem;
+    document_parser: KnowledgeBaseInitCapabilityItem;
+    code_intel: KnowledgeBaseInitCapabilityItem;
+    skills: Record<string, KnowledgeBaseInitSkillItem>;
+    default_runtime: string;
+  };
+  warnings: string[];
+}
+
+export interface KnowledgeBaseInitRequestPayload {
+  contract_version: '1';
+  idempotency_key: string;
+  mode: KnowledgeBaseInitMode;
+  reason: string;
+  selected_source_ids?: string[];
+  file_classifications?: Record<string, string[]>;
+  ignore_existing?: boolean;
+}
+
+export interface KnowledgeBaseInitResult {
+  knowledge_base_id: string;
+  snapshot_id: string;
+  dependency_manifest_id: string;
+  visibility_manifest_id: string;
+  visibility_mode: string;
+  status: string;
+  release_sequence: number;
+  created: boolean;
+  no_op: boolean;
+  mode: KnowledgeBaseInitMode;
+  pinned_sources?: Array<{
+    id: string;
+    adapter: 'git' | 'filesystem';
+    revision: string;
+    file_count: number;
+    docx_count: number;
+  }>;
+  unsupported_formats?: KnowledgeBaseInitUnsupportedFormat[];
+}

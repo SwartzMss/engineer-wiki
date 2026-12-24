@@ -567,6 +567,8 @@ class SnapshotService:
         knowledge_base,
         actor: Principal,
         request: InitialImportRequest,
+        *,
+        source_root_override: Path | None = None,
     ) -> dict:
         acl = AuthorizationStore(self.run_store)
         if not actor.is_system_admin and not acl.has_kb_permission(
@@ -574,7 +576,11 @@ class SnapshotService:
         ):
             raise SnapshotError("缺少知识库导入权限。", "PERMISSION_DENIED", 403)
 
-        source_root = self.resolve_import_source(knowledge_base)
+        source_root = (
+            source_root_override
+            if source_root_override is not None
+            else self.resolve_import_source(knowledge_base)
+        )
 
         _, inventory, snapshot_id, _, total_bytes = self._inventory(source_root)
         if not any(path.lower().endswith(".md") for path in inventory):
