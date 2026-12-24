@@ -6,7 +6,7 @@ const overview = { page_id: 'overview', title: '演示总览', path: 'index.md' 
 const core = { page_id: 'core', title: '核心模块', path: 'modules/core.md' };
 const pages = [overview, core];
 
-async function fixture(page, { authenticated = true, auditTrace = false } = {}) {
+async function fixture(page, { authenticated = true, auditTrace = false, richImpact = false } = {}) {
   const candidateId = 'candidate_' + '1'.repeat(32);
   const approvalId = 'approval_' + '2'.repeat(32);
   const baseSnapshotId = original;
@@ -202,7 +202,7 @@ async function fixture(page, { authenticated = true, auditTrace = false } = {}) 
       knowledge_base_id: kb, candidates: state.reviewCandidates,
     });
     if (path === base + '/raw-impact') {
-      if (options.richImpact) {
+      if (richImpact) {
         return send({
           knowledge_base_id: kb,
           snapshot_id: original,
