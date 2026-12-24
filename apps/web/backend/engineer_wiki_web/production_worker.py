@@ -28,6 +28,7 @@ from .acp_client import (
     run_turn,
 )
 from .acp_process import SessionPersistenceError
+from .agent_runtime import AgentRuntimeSpec, resolve_runtime_command
 from .process_supervisor import ProductionProcessSupervisor
 from .authorization import AuthorizationDenied, AuthorizationStore
 from .code_intel_service import (
@@ -199,14 +200,16 @@ REVIEW_REPAIR_PROMPT = (
 
 
 class TraeProductionHost:
-    def __init__(self, timeout: float = 1800):
-        executable = shutil.which("traecli")
-        if not executable:
-            raise ValueError("找不到 traecli，请安装并登录 TRAE CLI")
+    def __init__(self, timeout: float = 1800, *, runtime: str | AgentRuntimeSpec | None = None):
         if not 1 <= timeout <= 3600:
             raise ValueError("Production ACP timeout 必须在 1 到 3600 秒之间")
-        self.write_command = _acp_command(executable, read_only=False)
-        self.read_command = _acp_command(executable, read_only=True)
+        spec, write_command = resolve_runtime_command(runtime, read_only=False, which_fn=shutil.which)
+        _, read_command = resolve_runtime_command(spec, read_only=True, which_fn=shutil.which)
+        self.runtime = spec
+        self.runtime_id = spec.runtime_id
+        self.require_skills = spec.require_skills
+        self.write_command = write_command
+        self.read_command = read_command
         self.timeout = timeout
 
     def execute(self, workspace, prompt, checkpoint, expected_session=None,
@@ -265,6 +268,9 @@ class TraeProductionHost:
                 raise ProductionFailure(
                     "AI Review 最终回复在一次格式修复后仍不是唯一且有效的 JSON 对象"
                 ) from error
+
+
+AcpProductionHost = TraeProductionHost
 
 
 def make_production_prompt(
@@ -747,16 +753,17 @@ class ProductionWorker:
         raw_view: Path,
         checkpoint: Callable[[], None],
     ) -> ProductionResult:
-        skill_name = "wiki-ingest" if job["operation"] == "ingest" else "wiki-update"
-        skill = discover_skill(skill_name)
-        if (
-            skill["status"] != "available"
-            or not skill.get("fingerprint")
-            or skill["fingerprint"] != job["skill_fingerprint"]
-        ):
-            raise ProductionFailure(
-                f"{skill_name} Skill 缺失或指纹已变化；请重新提交任务以固定当前 Skill 版本"
-            )
+        if getattr(self.host, "require_skills", True):
+            skill_name = "wiki-ingest" if job["operation"] == "ingest" else "wiki-update"
+            skill = discover_skill(skill_name)
+            if (
+                skill["status"] != "available"
+                or not skill.get("fingerprint")
+                or skill["fingerprint"] != job["skill_fingerprint"]
+            ):
+                raise ProductionFailure(
+                    f"{skill_name} Skill 缺失或指纹已变化；请重新提交任务以固定当前 Skill 版本"
+                )
 
         request = job["request"]
         prompt = make_production_prompt(
@@ -940,6 +947,10 @@ class ProductionWorker:
                 **(process_callbacks or {}),
             )
             result = ProductionReviewResult.model_validate(raw)
+            runtime_id = getattr(self.host, "runtime_id", "trae-acp")
+            review_runtime = (
+                "same_trae_acp_model" if runtime_id == "trae-acp" else f"same_{runtime_id}_model"
+            )
             return {
                 "status": "PARTIAL" if result.outcome == "PASS" else "FAIL",
                 "summary": result.summary,
@@ -947,9 +958,9 @@ class ProductionWorker:
                 "outcome": result.outcome,
                 "independent_context": True,
                 "independent_model": False,
-                "review_runtime": "same_trae_acp_model",
+                "review_runtime": review_runtime,
                 "raw_evidence_reopened": False,
-                "limitation": "本次使用独立 ACP Session，但仍是同一 TRAE 配置模型；未重新读取 Raw 历史 Revision，不能视为独立模型复核。",
+                "limitation": "本次使用独立 ACP Session，但仍是同一配置运行时模型；未重新读取 Raw 历史 Revision，不能视为独立模型复核。",
             }
         finally:
             _cleanup_tree(review_root)
@@ -1308,10 +1319,11 @@ class ProductionWorker:
             ):
                 raise ProductionFailure("Job 固定的 Published Head 已过期，拒绝生成 Candidate")
 
-            skill_name = "wiki-ingest" if job["operation"] == "ingest" else "wiki-update"
-            skill = discover_skill(skill_name)
-            if skill.get("status") != "available" or skill.get("fingerprint") != job["skill_fingerprint"]:
-                raise ProductionFailure(f"{skill_name} Skill 缺失或指纹与 Job 固定版本不一致")
+            if getattr(self.host, "require_skills", True):
+                skill_name = "wiki-ingest" if job["operation"] == "ingest" else "wiki-update"
+                skill = discover_skill(skill_name)
+                if skill.get("status") != "available" or skill.get("fingerprint") != job["skill_fingerprint"]:
+                    raise ProductionFailure(f"{skill_name} Skill 缺失或指纹与 Job 固定版本不一致")
 
             attempt_root, workspace = _attempt_workspace(
                 self.store, job["active_attempt"]["workspace_relpath"]
@@ -1517,14 +1529,22 @@ def main() -> int:
     if os.name == "nt":
         signal.signal(signal.SIGBREAK, signal.default_int_handler)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    parser = argparse.ArgumentParser(description="TRAE ACP Engineer Wiki Production Worker")
+    parser = argparse.ArgumentParser(description="ACP Engineer Wiki Production Worker")
     parser.add_argument("--timeout", type=float, default=1800)
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--worker-id", help="由启动器指定的 Worker ID")
+    parser.add_argument(
+        "--runtime", default=None,
+        help="Agent Runtime ID（默认读取 ENGINEER_WIKI_AGENT_RUNTIME 或 trae-acp）",
+    )
     parser.add_argument("--supervisor-managed", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
-        host = TraeProductionHost(args.timeout)
+        host = (
+            TraeProductionHost(args.timeout)
+            if args.runtime is None
+            else TraeProductionHost(args.timeout, runtime=args.runtime)
+        )
     except ValueError as error:
         parser.error(str(error))
     settings = Settings.from_project()

@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse
 from urllib.parse import urlsplit
 
+from .agent_runtime import describe_runtimes
 from .config import load_config
 from .settings import Settings
 from .skill_discovery import discover_skill, discover_skills
@@ -93,6 +94,13 @@ def health() -> dict[str, str]:
 def get_skill_status() -> dict:
     """Return user-level TRAE Skill file discovery; ACP load state is not observable."""
     return discover_skills()
+
+
+@app.get("/api/v1/runtimes")
+def get_agent_runtimes(principal: Principal = Depends(_principal_dependency)) -> dict:
+    """Return registered ACP agent runtimes and safe readiness metadata."""
+    _ = principal
+    return describe_runtimes()
 
 
 def _load_catalog():

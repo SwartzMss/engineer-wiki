@@ -18,6 +18,30 @@ class Settings:
     config_display_path: str
 
     @classmethod
+    def from_config_path(cls, config_path: Path) -> "Settings":
+        resolved_config = config_path.expanduser().resolve()
+        base_dir = resolved_config.parent
+        workspace_root = (base_dir / DEFAULT_WORKSPACE_ROOT).resolve()
+        try:
+            from .config import _UniqueKeyLoader
+
+            raw = yaml.load(resolved_config.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
+            value = raw.get("workspace_root", "../..") if isinstance(raw, dict) else "../.."
+            if isinstance(value, str) and value.strip():
+                configured_root = Path(value).expanduser()
+                if not configured_root.is_absolute():
+                    configured_root = base_dir / configured_root
+                workspace_root = configured_root.resolve()
+        except (OSError, RuntimeError, UnicodeError, yaml.YAMLError, ValueError):
+            pass
+
+        return cls(
+            workspace_root=workspace_root,
+            config_path=resolved_config,
+            config_display_path=resolved_config.name,
+        )
+
+    @classmethod
     def from_project(cls) -> "Settings":
         config_path = PROJECT_ROOT / CONFIG_RELATIVE_PATH
         workspace_root = (PROJECT_ROOT / DEFAULT_WORKSPACE_ROOT).resolve()
