@@ -39,6 +39,29 @@ export interface KnowledgeBaseCatalog {
   knowledge_bases: KnowledgeBase[];
 }
 
+export interface RawImpactPropagationPath {
+  kind: 'caller' | 'importer';
+  symbol_id?: string;
+  name?: string;
+  target_file?: string;
+  import_expr?: string | null;
+  distance: number;
+  call_site_locator?: string | null;
+}
+
+export interface RawImpactLineDrift {
+  status: 'aligned' | 'shifted' | 'drifted' | 'symbol_missing' | 'out_of_bounds' | 'slice_changed' | 'not_checked';
+  cited_line_start?: number | null;
+  cited_line_end?: number | null;
+  current_total_lines?: number | null;
+  checked_symbols?: string[];
+  missing_symbols?: string[];
+  suggested_line?: number | null;
+  line_delta?: number | null;
+  cited_slice_changed?: boolean | null;
+  message?: string | null;
+}
+
 export interface RawImpactReference {
   page_path: string;
   source_id: string | null;
@@ -49,8 +72,19 @@ export interface RawImpactReference {
   footnote_id: string | null;
   statement_excerpt: string | null;
   status: 'affected' | 'unaffected' | 'unknown';
+  impact_kind?: 'direct' | 'transitive_code_intel' | 'none' | 'unknown';
+  propagation_paths?: RawImpactPropagationPath[];
+  line_drift?: RawImpactLineDrift | null;
   reason: string;
 }
+
+export type WikiPageFreshness =
+  | 'fresh'
+  | 'needs_revision_bump'
+  | 'stale_direct'
+  | 'stale_transitive'
+  | 'unknown'
+  | 'untracked';
 
 export interface RawImpactPage {
   path: string;
@@ -58,8 +92,35 @@ export interface RawImpactPage {
   classification: string;
   references: RawImpactReference[];
   status: 'affected' | 'unknown';
+  freshness?: WikiPageFreshness;
   affected_reference_count: number;
+  direct_affected_reference_count?: number;
+  transitive_affected_reference_count?: number;
   unknown_reference_count: number;
+}
+
+export interface RawImpactCodeIntelConcept {
+  concept_id: string;
+  name: string;
+  status: string;
+  matched_files: string[];
+}
+
+export interface RawImpactCodeIntelSummary {
+  status: string;
+  reason?: string | null;
+  index_stats?: {
+    files: number;
+    symbols: number;
+    call_edges_resolved: number;
+    call_edges_unresolved: number;
+    cache_hit: boolean;
+  } | null;
+  directly_affected_symbol_count: number;
+  propagated_caller_count: number;
+  propagated_file_count: number;
+  affected_concepts: RawImpactCodeIntelConcept[];
+  unindexed_or_unknown_files: string[];
 }
 
 export interface RawImpactSource {
@@ -70,8 +131,34 @@ export interface RawImpactSource {
   status: 'changed' | 'changed_unreferenced' | 'unchanged' | 'unknown';
   changed_file_count: number | null;
   affected_reference_count: number;
+  transitive_affected_reference_count?: number;
   unknown_reference_count: number;
+  code_intel?: RawImpactCodeIntelSummary;
   message: string | null;
+}
+
+export interface RawImpactLineDriftWarning {
+  page_path: string;
+  page_title: string;
+  source_id: string | null;
+  locator: string | null;
+  status: RawImpactLineDrift['status'];
+  missing_symbols: string[];
+  suggested_line: number | null;
+  line_delta: number | null;
+  message: string | null;
+}
+
+export interface RawImpactOrphanPage {
+  path: string;
+  title: string;
+  reason: string;
+}
+
+export interface RawImpactDiagnostics {
+  freshness_counts: Record<WikiPageFreshness, number>;
+  line_drift_warnings: RawImpactLineDriftWarning[];
+  orphan_pages: RawImpactOrphanPage[];
 }
 
 export interface RawRevisionImpact {
@@ -85,11 +172,17 @@ export interface RawRevisionImpact {
     changed_source_count: number;
     unknown_source_count: number;
     affected_page_count: number;
+    transitive_affected_page_count?: number;
     unknown_page_count: number;
     unaffected_reference_count: number;
+    line_drift_warning_count?: number;
+    orphan_page_count?: number;
+    needs_revision_bump_page_count?: number;
+    code_intel_enabled?: boolean;
   };
   sources: RawImpactSource[];
   pages: RawImpactPage[];
+  diagnostics?: RawImpactDiagnostics;
   limitations: string[];
 }
 
