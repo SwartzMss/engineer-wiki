@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .acp_client import AcpFailure, HostStopUnconfirmed, QueryCancelled, parse_final_answer, run_turn
 from .acp_process import SessionPersistenceError
+from .agent_runtime import AgentRuntimeSpec, resolve_runtime_command
 from .authorization import AuthorizationDenied, AuthorizationStore
 from .code_intel_service import (
     CodeIntelBatch,
@@ -567,21 +568,23 @@ DEEPQUERY_REPAIR_PROMPT = (
 
 
 class TraeDeepQueryHost:
-    def __init__(self, timeout: float = 900):
-        executable = shutil.which("traecli")
-        if not executable:
-            raise ValueError("找不到 traecli，请安装并登录 TRAE CLI")
+    def __init__(self, timeout: float = 900, *, runtime: str | AgentRuntimeSpec | None = None):
         if not 1 <= timeout <= 3600:
             raise ValueError("DeepQuery ACP timeout 必须在 1 到 3600 秒之间")
-        self.command = build_acp_command(executable)
+        spec, command = resolve_runtime_command(runtime, read_only=True, which_fn=shutil.which)
+        self.runtime = spec
+        self.runtime_id = spec.runtime_id
+        self.require_skills = spec.require_skills
+        self.command = command
         self.timeout = timeout
 
     def execute(self, workspace, prompt, checkpoint, expected_session=None):
-        discovery = discover_skills()
-        skill = next((item for item in discovery["skills"] if item["name"] == "wiki-deepquery"), None)
-        if skill is None or skill["status"] != "available":
-            detail = skill["message"] if skill else "Skill 检查结果缺失"
-            raise QueryFailure(f"无法调用 wiki-deepquery Skill：{detail}。请安装并启用该 Skill 后重试。")
+        if self.require_skills:
+            discovery = discover_skills()
+            skill = next((item for item in discovery["skills"] if item["name"] == "wiki-deepquery"), None)
+            if skill is None or skill["status"] != "available":
+                detail = skill["message"] if skill else "Skill 检查结果缺失"
+                raise QueryFailure(f"无法调用 wiki-deepquery Skill：{detail}。请安装并启用该 Skill 后重试。")
 
         def run(prompt_text, session):
             return asyncio.run(run_turn(
@@ -603,6 +606,9 @@ class TraeDeepQueryHost:
                 raise QueryFailure(
                     "DeepQuery 最终回复在一次格式修复后仍不是唯一且有效的 JSON 对象"
                 ) from error
+
+
+AcpDeepQueryHost = TraeDeepQueryHost
 
 
 def _run_root(store: RunStore, run_id: str) -> Path:
@@ -1004,13 +1010,21 @@ def main():
     if os.name == "nt":
         signal.signal(signal.SIGBREAK, signal.default_int_handler)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    parser = argparse.ArgumentParser(description="TRAE ACP DeepQuery worker")
+    parser = argparse.ArgumentParser(description="ACP DeepQuery worker")
     parser.add_argument("--timeout", type=float, default=900)
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--worker-id", help="由启动器指定的 Worker ID")
+    parser.add_argument(
+        "--runtime", default=None,
+        help="Agent Runtime ID（默认读取 ENGINEER_WIKI_AGENT_RUNTIME 或 trae-acp）",
+    )
     args = parser.parse_args()
     try:
-        host = TraeDeepQueryHost(args.timeout)
+        host = (
+            TraeDeepQueryHost(args.timeout)
+            if args.runtime is None
+            else TraeDeepQueryHost(args.timeout, runtime=args.runtime)
+        )
     except ValueError as error:
         parser.error(str(error))
     settings = Settings.from_project()

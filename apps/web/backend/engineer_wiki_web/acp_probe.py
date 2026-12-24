@@ -60,12 +60,21 @@ def probe(host, report=print) -> None:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="TRAE ACP 实机两轮诊断（仅合成资料）")
+    parser = argparse.ArgumentParser(description="ACP 实机两轮诊断（仅合成资料）")
     parser.add_argument("--timeout", type=float, default=120, help="每轮超时秒数")
+    parser.add_argument(
+        "--runtime", default=None,
+        help="Agent Runtime ID（默认读取 ENGINEER_WIKI_AGENT_RUNTIME 或 trae-acp）",
+    )
     parser.add_argument("--external-isolation-confirmed", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
-        probe(TraeAcpHost(args.timeout))
+        host = (
+            TraeAcpHost(args.timeout)
+            if args.runtime is None
+            else TraeAcpHost(args.timeout, runtime=args.runtime)
+        )
+        probe(host)
     except (AcpFailure, QueryFailure, SessionPersistenceError, HostStopUnconfirmed) as error:
         print("FAIL：" + str(error))
         raise SystemExit(1) from None

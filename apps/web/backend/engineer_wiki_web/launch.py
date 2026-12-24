@@ -20,6 +20,7 @@ from urllib.request import ProxyHandler, build_opener
 from .acp_client import AcpFailure, HostStopUnconfirmed
 from .acp_probe import probe
 from .acp_process import SessionPersistenceError
+from .agent_runtime import RuntimeConfigError, get_runtime
 from .config import load_config
 from .query_worker import QueryFailure, TraeAcpHost
 from .production_store import ProductionJobStore
@@ -141,13 +142,32 @@ def run(args: argparse.Namespace) -> None:
     production_enabled = False
     production_worker_command = None
     production_worker_started_at = None
+    runtime_arg = getattr(args, "runtime", None)
+    runtime_extra_args = ["--runtime", runtime_arg] if runtime_arg else []
     if not args.web_only:
-        _find_trae()
-        print("正在验证 TRAE ACP。诊断使用合成 Wiki，包含两轮问答。", flush=True)
         try:
-            probe(TraeAcpHost(timeout=120))
-        except (AcpFailure, QueryFailure, SessionPersistenceError, HostStopUnconfirmed, TimeoutError) as error:
-            raise RuntimeError(f"TRAE ACP 预检失败：{error}") from error
+            runtime_spec = get_runtime(runtime_arg)
+        except RuntimeConfigError as error:
+            raise RuntimeError(f"Agent Runtime 配置无效：{error}") from error
+        if runtime_spec.runtime_id == "trae-acp":
+            _find_trae()
+        print(
+            f"正在验证 {runtime_spec.display_name}（{runtime_spec.runtime_id}）。"
+            "诊断使用合成 Wiki，包含两轮问答。",
+            flush=True,
+        )
+        try:
+            host = (
+                TraeAcpHost(timeout=120)
+                if runtime_arg is None
+                else TraeAcpHost(timeout=120, runtime=runtime_spec.runtime_id)
+            )
+            probe(host)
+        except (
+            AcpFailure, QueryFailure, SessionPersistenceError,
+            HostStopUnconfirmed, TimeoutError, RuntimeConfigError, ValueError,
+        ) as error:
+            raise RuntimeError(f"ACP 预检失败（{runtime_spec.runtime_id}）：{error}") from error
         store = web_run_store(settings.workspace_root)
         worker_id = "acp-" + uuid.uuid4().hex
         deepquery_enabled = any(item.raw_sources for item in config.config.knowledge_bases)
@@ -172,12 +192,14 @@ def run(args: argparse.Namespace) -> None:
             processes["TRAE Query Worker"] = _start([
                 sys.executable, "-m", "engineer_wiki_web.query_worker",
                 "--worker-id", worker_id,
+                *runtime_extra_args,
             ], project, cleanup)
             _wait_for(lambda: store.query_worker_available(worker_id), "问答 Worker 心跳", processes)
             if deepquery_enabled and deepquery_worker_id is not None:
                 processes["TRAE DeepQuery Worker"] = _start([
                     sys.executable, "-m", "engineer_wiki_web.deepquery_worker",
                     "--worker-id", deepquery_worker_id,
+                    *runtime_extra_args,
                 ], project, cleanup)
                 _wait_for(
                     lambda: store.deepquery_worker_available(deepquery_worker_id),
@@ -188,6 +210,7 @@ def run(args: argparse.Namespace) -> None:
                     sys.executable, "-m", "engineer_wiki_web.production_worker",
                     "--worker-id", production_worker_id,
                     "--supervisor-managed",
+                    *runtime_extra_args,
                 ]
                 processes["TRAE Production Worker"] = _start(
                     production_worker_command, project, cleanup,
@@ -240,6 +263,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="启动 Engineer Wiki 对话工作台")
     parser.add_argument("--frontend-port", type=_port, default=5173)
     parser.add_argument("--web-only", action="store_true", help="仅启动前端和 API，不启动问答")
+    parser.add_argument(
+        "--runtime", default=None,
+        help="Agent Runtime ID（默认 trae-acp，可选 claude-acp / codex-acp / custom-acp）",
+    )
     parser.add_argument("--external-isolation-confirmed", action="store_true", help=argparse.SUPPRESS)
     try:
         run(parser.parse_args())
