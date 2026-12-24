@@ -116,23 +116,62 @@ def _web_ready(web_url: str) -> bool:
         return False
 
 
+def _check_admin_hint(workspace_root: Path) -> None:
+    """Warn in the launcher console if no enabled local administrator exists yet."""
+    try:
+        store = web_run_store(workspace_root)
+        with store._connection() as connection:
+            count = int(connection.execute(
+                "SELECT COUNT(*) FROM users WHERE is_admin=1 AND enabled=1"
+            ).fetchone()[0])
+        if count == 0:
+            print(
+                "提示：当前实例尚未创建管理员账号；请在另一个终端运行 `engineer-wiki-admin` 初始化首个管理员。",
+                flush=True,
+            )
+    except Exception:
+        pass
+
+
 def run(args: argparse.Namespace) -> None:
     project = Path(__file__).resolve().parents[2]
     frontend = project / "frontend"
+    api_port = getattr(args, "api_port", API_PORT)
+    serve_dist = bool(getattr(args, "serve_dist", False))
+    skip_probe = bool(getattr(args, "skip_probe", False))
+
+    node = None
     vite = frontend / "node_modules" / "vite" / "bin" / "vite.js"
-    node = shutil.which("node")
-    if not node or not vite.is_file():
-        raise RuntimeError("请安装 Node.js，并从 Monorepo 根目录运行 npm --prefix apps/web/frontend ci。")
-    if API_PORT == args.frontend_port:
-        raise RuntimeError("API 和前端必须使用不同的端口。")
-    _check_port(API_PORT)
-    _check_port(args.frontend_port)
+    dist_index = frontend / "dist" / "index.html"
+    if serve_dist:
+        if not dist_index.is_file():
+            raise RuntimeError(
+                "启用了 --serve-dist，但找不到 apps/web/frontend/dist/index.html。"
+                "请先运行 npm --prefix apps/web/frontend run build。"
+            )
+        _check_port(api_port)
+    else:
+        node = shutil.which("node")
+        if not node or not vite.is_file():
+            raise RuntimeError(
+                "请安装 Node.js，并从 Monorepo 根目录运行 npm --prefix apps/web/frontend ci"
+                "（内网离线可运行 node apps/web/frontend/scripts/install-offline.mjs；"
+                "若已构建 frontend/dist 也可加 --serve-dist 单端口启动）。"
+            )
+        if api_port == args.frontend_port:
+            raise RuntimeError("API 和前端必须使用不同的端口。")
+        _check_port(api_port)
+        _check_port(args.frontend_port)
 
     settings = Settings.from_project()
     config = load_config(settings)
     if config.config is None:
         detail = "；".join(config.errors)
-        raise RuntimeError(f"无法加载知识库配置 {settings.config_display_path}。{detail}")
+        raise RuntimeError(
+            f"无法加载知识库配置 {settings.config_display_path}。{detail}"
+            "（可运行 engineer-wiki-doctor --init-config 生成样例配置）"
+        )
+    _check_admin_hint(settings.workspace_root)
 
     store = None
     worker_id = None
@@ -151,23 +190,29 @@ def run(args: argparse.Namespace) -> None:
             raise RuntimeError(f"Agent Runtime 配置无效：{error}") from error
         if runtime_spec.runtime_id == "trae-acp":
             _find_trae()
-        print(
-            f"正在验证 {runtime_spec.display_name}（{runtime_spec.runtime_id}）。"
-            "诊断使用合成 Wiki，包含两轮问答。",
-            flush=True,
-        )
-        try:
-            host = (
-                TraeAcpHost(timeout=120)
-                if runtime_arg is None
-                else TraeAcpHost(timeout=120, runtime=runtime_spec.runtime_id)
+        if skip_probe:
+            print(
+                f"已按 --skip-probe 跳过 {runtime_spec.display_name}（{runtime_spec.runtime_id}）两轮实机预检。",
+                flush=True,
             )
-            probe(host)
-        except (
-            AcpFailure, QueryFailure, SessionPersistenceError,
-            HostStopUnconfirmed, TimeoutError, RuntimeConfigError, ValueError,
-        ) as error:
-            raise RuntimeError(f"ACP 预检失败（{runtime_spec.runtime_id}）：{error}") from error
+        else:
+            print(
+                f"正在验证 {runtime_spec.display_name}（{runtime_spec.runtime_id}）。"
+                "诊断使用合成 Wiki，包含两轮问答。",
+                flush=True,
+            )
+            try:
+                host = (
+                    TraeAcpHost(timeout=120)
+                    if runtime_arg is None
+                    else TraeAcpHost(timeout=120, runtime=runtime_spec.runtime_id)
+                )
+                probe(host)
+            except (
+                AcpFailure, QueryFailure, SessionPersistenceError,
+                HostStopUnconfirmed, TimeoutError, RuntimeConfigError, ValueError,
+            ) as error:
+                raise RuntimeError(f"ACP 预检失败（{runtime_spec.runtime_id}）：{error}") from error
         store = web_run_store(settings.workspace_root)
         worker_id = "acp-" + uuid.uuid4().hex
         deepquery_enabled = any(item.raw_sources for item in config.config.knowledge_bases)
@@ -177,16 +222,22 @@ def run(args: argparse.Namespace) -> None:
         if production_enabled:
             production_worker_id = "production-" + uuid.uuid4().hex
 
-    url = f"http://{HOST}:{args.frontend_port}"
+    url = f"http://{HOST}:{api_port}" if serve_dist else f"http://{HOST}:{args.frontend_port}"
     processes: dict[str, subprocess.Popen] = {}
     with ExitStack() as cleanup:
+        if api_port != API_PORT:
+            os.environ["ENGINEER_WIKI_API_PORT"] = str(api_port)
+        if serve_dist:
+            os.environ["ENGINEER_WIKI_SERVE_DIST"] = "1"
         processes["Web API"] = _start([
             sys.executable, "-m", "uvicorn", "engineer_wiki_web.main:app",
-            "--host", HOST, "--port", str(API_PORT), "--no-proxy-headers",
+            "--host", HOST, "--port", str(api_port), "--no-proxy-headers",
         ], project, cleanup)
-        processes["Web 前端"] = _start([
-            node, str(vite), "--host", HOST, "--port", str(args.frontend_port), "--strictPort",
-        ], frontend, cleanup)
+        if not serve_dist:
+            assert node is not None
+            processes["Web 前端"] = _start([
+                node, str(vite), "--host", HOST, "--port", str(args.frontend_port), "--strictPort",
+            ], frontend, cleanup)
         _wait_for(lambda: _web_ready(url), "工作台", processes)
         if store is not None and worker_id is not None:
             processes["TRAE Query Worker"] = _start([
@@ -261,8 +312,19 @@ def run(args: argparse.Namespace) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="启动 Engineer Wiki 对话工作台")
-    parser.add_argument("--frontend-port", type=_port, default=5173)
-    parser.add_argument("--web-only", action="store_true", help="仅启动前端和 API，不启动问答")
+    parser.add_argument("--api-port", type=_port, default=API_PORT, help="Web API 端口（默认 8000）")
+    parser.add_argument("--frontend-port", type=_port, default=5173, help="Vite 前端开发端口（默认 5173）")
+    parser.add_argument("--web-only", action="store_true", help="仅启动前端和 API，不启动问答与生产 Worker")
+    parser.add_argument(
+        "--skip-probe",
+        action="store_true",
+        help="跳过启动前的两轮 ACP 实机预检（适合日常快速重启）",
+    )
+    parser.add_argument(
+        "--serve-dist",
+        action="store_true",
+        help="由 FastAPI 直接托管已构建的 apps/web/frontend/dist，免启动 Vite（单端口模式）",
+    )
     parser.add_argument(
         "--runtime", default=None,
         help="Agent Runtime ID（默认 trae-acp，可选 claude-acp / codex-acp / custom-acp）",

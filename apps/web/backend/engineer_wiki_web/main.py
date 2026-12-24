@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import json
+import os
 import re
 import sqlite3
 import secrets
@@ -12,6 +13,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from starlette.responses import JSONResponse
 from urllib.parse import urlsplit
 
@@ -2114,6 +2116,23 @@ def get_authorization_audit_events(
     return {"events": _authorization_store().list_audit_events(limit)}
 
 
+@app.get("/api/v1/admin/knowledge-bases/{knowledge_base_id}/access")
+def get_knowledge_base_access_matrix(
+    knowledge_base_id: str,
+    actor: Principal = Depends(_authenticated_principal),
+) -> dict:
+    """Return safe per-user roles, raw.read grants, and special permissions for one KB."""
+    _, kb = _load_configured_knowledge_base(knowledge_base_id)
+    configured_sources = [
+        {"id": source.id, "adapter": source.adapter, "ref": source.ref}
+        for source in kb.raw_sources
+    ]
+    try:
+        return _authorization_store().list_kb_access(actor, knowledge_base_id, configured_sources)
+    except AuthorizationDenied as error:
+        raise _authorization_error(error) from error
+
+
 @app.put("/api/v1/admin/knowledge-bases/{knowledge_base_id}/principals/{user_id}/roles")
 def assign_knowledge_base_role(
     knowledge_base_id: str, user_id: str, payload: RoleAssignmentRequest, request: Request,
@@ -2724,3 +2743,21 @@ def cancel_run(
         }
     except (RunStoreError, OSError, sqlite3.Error) as error:
         raise _run_store_http_error(error) from error
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+def serve_built_frontend(full_path: str):
+    """Serve prebuilt frontend/dist when launched in single-port `--serve-dist` mode."""
+    if os.environ.get("ENGINEER_WIKI_SERVE_DIST") != "1":
+        raise HTTPException(status_code=404, detail="Not Found")
+    if full_path == "api" or full_path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="Not Found")
+    dist_root = (Path(__file__).resolve().parents[2] / "frontend" / "dist").resolve()
+    index_html = dist_root / "index.html"
+    if not index_html.is_file():
+        raise HTTPException(status_code=404, detail="Not Found")
+    if full_path:
+        candidate = (dist_root / full_path).resolve()
+        if candidate.is_relative_to(dist_root) and candidate.is_file():
+            return FileResponse(candidate)
+    return FileResponse(index_html)

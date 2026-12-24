@@ -33,6 +33,7 @@ interface KnowledgeBaseInitWizardProps {
   knowledgeBaseId: string;
   onInitialized: () => void;
   onOpenProduction?: () => void;
+  onOpenAdmin?: () => void;
 }
 
 function makeInitIdempotencyKey(kbId: string): string {
@@ -45,6 +46,7 @@ export default function KnowledgeBaseInitWizard({
   knowledgeBaseId,
   onInitialized,
   onOpenProduction,
+  onOpenAdmin,
 }: KnowledgeBaseInitWizardProps) {
   const [preview, setPreview] = useState<KnowledgeBaseInitPreview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -379,6 +381,14 @@ export default function KnowledgeBaseInitWizard({
               <Play size={15} aria-hidden="true" />
               {submitting ? '正在初始化并冻结快照…' : '立即初始化知识库'}
             </button>
+            {onOpenAdmin && (
+              preview.permissions.missing_raw_read_sources.length > 0
+              || (preview.raw_sources.length === 0 && !preview.permissions.can_declassify)
+            ) && (
+              <button type="button" className="init-wizard-secondary" onClick={onOpenAdmin}>
+                <ShieldCheck size={15} aria-hidden="true" />前往系统管理授予权限
+              </button>
+            )}
           </div>
         </form>
       )}

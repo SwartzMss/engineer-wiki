@@ -17,6 +17,7 @@ import type { WikiSnapshot, WikiPage, WikiPageSummary } from './types';
 interface ReaderProps {
   knowledgeBaseId: string;
   onOpenProduction?: () => void;
+  onOpenAdmin?: () => void;
 }
 
 function pageFromUrl(): string | null {
@@ -150,7 +151,7 @@ function MarkdownContent({
 }
 
 
-export default function ReaderView({ knowledgeBaseId, onOpenProduction }: ReaderProps) {
+export default function ReaderView({ knowledgeBaseId, onOpenProduction, onOpenAdmin }: ReaderProps) {
   const articleDialog = useRef<HTMLDialogElement>(null);
   const [snapshot, setSnapshot] = useState<WikiSnapshot | null>(null);
   const [auditRelease, setAuditRelease] = useState<ReleaseRecord | null>(null);
@@ -307,6 +308,7 @@ export default function ReaderView({ knowledgeBaseId, onOpenProduction }: Reader
             knowledgeBaseId={knowledgeBaseId}
             onInitialized={() => void loadSnapshot()}
             onOpenProduction={onOpenProduction}
+            onOpenAdmin={onOpenAdmin}
           />
         ) : snapshotError ? (
           <p className="workspace-notice" role="alert">{snapshotError}</p>

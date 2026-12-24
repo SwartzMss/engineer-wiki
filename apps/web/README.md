@@ -4,11 +4,14 @@
 
 | 功能 | 说明 |
 |---|---|
-| 普通对话 | 通过 TRAE ACP 查询 Markdown Wiki，支持页面引用、多轮对话、历史和取消 |
-| 深度对话 | 结合 Wiki 与已配置的原始资料调查实现细节，核对源码或文档证据 |
+| 冷启动初始化（Web Init） | 在 Web 端完成 Raw Source 轻量发现、能力体检、基线 `index.md` 生成或已有目录导入，一键建立 Release #1 |
+| 系统管理与授权 | 管理员可视化创建/启停本地账号、分配 KB 角色、授予/撤销 `raw.read` 与特殊权限，查看运行时状态与审计日志 |
+| 普通对话 | 通过可插拔 ACP Runtime 查询 Published Wiki 快照，支持页面引用、多轮对话、历史和取消 |
+| 深度对话 | 结合 Wiki、固定 Revision 代码图谱（`wiki-code-intel`）与按需源码/DOCX 证据核验 |
 | 引用阅读 | 从对话打开 Markdown 正文，浏览页内链接、图片和 Mermaid 图表 |
-| 知识生产 | 提交 Ingest / Update，由独立 Worker 执行固定版本的 Skill，交付候选而非覆盖正式 Wiki |
-| 审核与发布 | 查看差异和报告、批准或要求修改、发布已批准版本、回滚历史版本 |
+| 知识生产 | 提交 Ingest / Update，由独立 Worker 交付候选并自动执行确定性 Lint、来源核验与只读 AI Review |
+| 影响诊断与发布 | 行号漂移、页面新鲜度、孤儿页与调用链传递影响分析；一键定向 Update；审核审批、原子发布与回滚 |
+| 只读 MCP Server | 通过 `engineer-wiki-mcp` 以实时 ACL 约束开放给本地 Coding Agents |
 
 首次导入建立正式版本。此后编辑原目录不会自动发布；显式重新导入也要经过候选审核。详见[架构与职责](docs/architecture.md)和[实机验收](docs/acceptance.md)。
 
@@ -18,7 +21,7 @@ Reader 支持 Wiki 目录内的 PNG、JPEG、GIF、WebP、AVIF、BMP 图片，�
 
 环境：Python 3.11、Node.js 22、npm 10。Reader、Search、Graph 不需要 TRAE；Chat 需要已安装、登录且支持 ACP v1 / session/load 的 TRAE CLI。
 
-### 1. 准备配置
+### 1. 准备配置与一键体检
 
 Monorepo 中 Web 位于 `apps/web`：
 
@@ -29,38 +32,44 @@ engineer-wiki/
 │   ├── config.yaml              # 本机 / 部署实例配置，不提交 Git
 │   └── examples/wiki/
 ├── packages/wiki-document/
+├── packages/wiki-code-intel/
+├── packages/wiki-skills/
 └── knowledge/                   # 可选：自己的知识目录
 ~~~
 
-首次运行前，将 `apps/web/config.example.yaml` 复制为 `apps/web/config.yaml`，再按实际环境编辑。无需设置环境变量。
+首次运行前，可直接运行 `engineer-wiki-doctor --init-config`（或手动将 `apps/web/config.example.yaml` 复制为 `apps/web/config.yaml`），再按实际环境编辑。
 
 - `workspace_root`：相对于 `apps/web` 目录解析，也可以填写绝对路径；用于 Wiki 相对路径及 Web 运行数据，不限制显式配置的 DeepQuery Raw Source。
-- `knowledge_bases[].path`：相对于 `workspace_root`，填写 Wiki 的最终 Markdown 目录。
+- `knowledge_bases[].path`：相对于 `workspace_root`，填写 Wiki 的 Markdown 目录（为空或尚不存在时，可在 Web 端使用「一键初始化知识库」冷启动）。
 - `knowledge_bases[].raw_sources[].location`：可以使用相对路径或磁盘绝对路径；Web 只访问受信任配置中明确登记的来源。
 
 默认配置读取 `apps/web/examples/wiki`。接入其他 Wiki 时，只需修改配置中的 path，不要求复制知识文件。迁移旧 Web 实例时，不要直接沿用旧的相对 `workspace_root`；先阅读 [Web 迁移与数据兼容](../../docs/migration/phase1-web.md)，确保数据库和会话仍指向原来的 workspace。
 
-### 2. 安装依赖
+### 2. 安装依赖与初始化管理员
 
-从 Monorepo 根目录执行。安装器会把 Monorepo 内的共享 DOCX Parser 和 Web 后端安装到同一个 Python 环境，不再从独立 Git 仓库安装 Parser。
+从 Monorepo 根目录执行。安装器会自动把共享 DOCX Parser、代码图谱引擎（`wiki-code-intel`）和 Web 后端安装到同一个 Python 环境，还可通过 `--skills-target` 一步同步全局 Wiki Skills：
 
 Linux：
 
 ~~~bash
 python3.11 -m venv .venv
-.venv/bin/python apps/web/scripts/install.py
+.venv/bin/python apps/web/scripts/install.py --skills-target ~/.trae/skills --force-skills
 npm --prefix apps/web/frontend ci
+.venv/bin/engineer-wiki-doctor --init-config
+.venv/bin/engineer-wiki-admin
 ~~~
 
 Windows PowerShell：
 
 ~~~powershell
 py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe apps/web/scripts/install.py
+.\.venv\Scripts\python.exe apps/web/scripts/install.py --skills-target "$HOME\.trae\skills" --force-skills
 npm --prefix apps/web/frontend ci
+.\.venv\Scripts\engineer-wiki-doctor.exe --init-config
+.\.venv\Scripts\engineer-wiki-admin.exe
 ~~~
 
-开发环境额外安装测试依赖：
+开发环境额外安装测试依赖（离线内网可传 `--wheelhouse <dir>`）：
 
 ~~~bash
 .venv/bin/python apps/web/scripts/install.py --dev
@@ -101,26 +110,30 @@ python apps/web/scripts/install.py --parser-wheelhouse dist/wiki-document-offlin
 
 ### 3. 启动工作台
 
-安装并登录 TRAE CLI，再运行以下命令。Windows 启动器会在当前 PATH 及 TRAE CLI 的常见安装位置查找可执行文件。请仅在可信本机工作区使用问答，权限边界见 [TRAE ACP 问答](docs/query-worker.md)。
+安装并登录 TRAE CLI（或通过 `--runtime` 配置其他 ACP 运行时），先用 `engineer-wiki-doctor` 确认环境就绪，再运行启动器：
 
 Linux：
 
 ~~~bash
-.venv/bin/python -m engineer_wiki_web.launch
+.venv/bin/engineer-wiki-doctor
+.venv/bin/engineer-wiki-launch
 ~~~
 
 Windows PowerShell：
 
 ~~~powershell
-.\.venv\Scripts\python.exe -m engineer_wiki_web.launch
+.\.venv\Scripts\engineer-wiki-doctor.exe
+.\.venv\Scripts\engineer-wiki-launch.exe
 ~~~
 
-完整启动器先执行 ACP 诊断，再启动 API、前端和问答 Worker。配置 Raw Source 时还会启动 Production Worker。等待 Worker 心跳就绪后打开 [Web 工作台](http://127.0.0.1:5173)，在启动终端按 Ctrl+C 可停止。诊断未通过时命令退出并显示原因。
+完整启动器默认先执行两轮 ACP 诊断，再启动 API、前端和问答 / 生产 Worker。常用参数：
 
-- 只启动 Web API 和前端时，传入 `--web-only`。此模式跳过 TRAE 诊断和问答 Worker，适合检查界面及 API。
-- 在输入区选择「普通」或「深度」。普通回答中的「用深度模式核查」会把原问题带到新的深度草稿，便于补充后再发送。
-- API 固定监听 `127.0.0.1:8000`；前端默认监听 `127.0.0.1:5173`，前端端口冲突时可传入 `--frontend-port 15173`。
-- 工作区根目录及知识库路径统一在 `apps/web/config.yaml` 中配置，不使用应用环境变量或 `--workspace` 覆盖
+- `--web-only`：仅启动 Web API 和前端，跳过 ACP 诊断和 Worker（适合浏览、管理授权与 Web Init）。
+- `--skip-probe`：跳过启动前的两轮真实 ACP 诊断，适合日常快速重启。
+- `--serve-dist`：由 FastAPI 直接托管已构建的 `apps/web/frontend/dist`，无需常驻 Node/Vite（单端口 `http://127.0.0.1:<api-port>`）。
+- `--api-port 8080` / `--frontend-port 15173`：自定义 API 与前端开发端口（Vite 代理自动联动 `--api-port`）。
+- `--runtime <id>`：切换 ACP 运行时（默认 `trae-acp`，支持 `claude-acp` / `codex-acp` / `custom-acp`，也可用 `ENGINEER_WIKI_AGENT_RUNTIME` 指定）。
+- 首次登录管理员后，可在顶部「系统管理」为账号授予 KB 角色与 `raw.read`，再对尚未初始化的知识库完成 **Web 一键 Init**。
 
 ## 运行边界与数据
 

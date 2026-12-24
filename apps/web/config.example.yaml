@@ -1,10 +1,22 @@
 schema_version: 1
 
 # 相对于 apps/web 项目根目录；也可以填写绝对路径。
+# 所有相对 Wiki 路径与 runtime/ 状态目录均基于此根目录解析。
 workspace_root: ../..
 
 knowledge_bases:
   - knowledge_base_id: demo
     display_name: 演示工程知识库
-    # 相对于 workspace_root。
+    # 相对于 workspace_root；若为空或尚不存在，可在 Web 端使用「一键初始化知识库」冷启动。
     path: apps/web/examples/wiki
+    # 可选：显式白名单登记允许 DeepQuery / Ingest / Update / MCP 读取的原始工程来源。
+    # 注意：即使是系统管理员，也需要在 Web「系统管理」中为账号显式授予 raw.read 权限后才可访问来源。
+    # raw_sources:
+    #   - id: main-repo
+    #     adapter: git
+    #     # 支持相对 workspace_root 的路径或磁盘绝对路径（只读访问，绝不修改原仓库）
+    #     location: raw/main-repo
+    #     ref: main
+    #   - id: design-docs
+    #     adapter: filesystem
+    #     location: raw/design-docs
