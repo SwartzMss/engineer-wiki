@@ -25,7 +25,6 @@ engineer-wiki-doctor = "engineer_wiki_web.doctor:main"
 engineer-wiki-query-worker = "engineer_wiki_web.query_worker:main"
 engineer-wiki-deepquery-worker = "engineer_wiki_web.deepquery_worker:main"
 engineer-wiki-production-worker = "engineer_wiki_web.production_worker:main"
-engineer-wiki-mcp = "engineer_wiki_web.mcp_server:main"
 engineer-wiki-admin = "engineer_wiki_web.local_auth:bootstrap_admin"
 engineer-wiki-user = "engineer_wiki_web.local_auth:create_user_cli"
 

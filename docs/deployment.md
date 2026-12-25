@@ -1,6 +1,6 @@
-# Engineer Wiki 部署、环境变量、MCP 与运维排障手册
+# Engineer Wiki 部署、环境变量与运维排障手册
 
-本手册面向部署与运维人员，汇总当前 `main` 分支已落地的环境配置、多 Agent Runtime 切换、MCP 接入、HTTPS 反向代理生产部署与常见错误码排障。
+本手册面向部署与运维人员，汇总当前 `main` 分支已落地的环境配置、多 Agent Runtime 切换、HTTPS 反向代理生产部署与常见错误码排障。
 
 ---
 
@@ -21,56 +21,21 @@
 | 环境变量 | 适用进程 | 默认值 | 说明 |
 |---|---|---|---|
 | `ENGINEER_WIKI_AGENT_RUNTIME` | Web API、Launch、Query/DeepQuery/Production Worker、Doctor | `trae-acp` | 选择 Agent Runtime：`trae-acp`、`claude-acp`、`codex-acp`、`custom-acp`。非 `trae-acp` 运行时默认 `require_skills=False`，不强制安装全局 TRAE Skills。 |
-| `ENGINEER_WIKI_TRAE_COMMAND` | Workers / Probe / Doctor | `traecli` | 覆盖 `trae-acp` 可执行文件或命令路径。 |
-| `ENGINEER_WIKI_CLAUDE_ACP_COMMAND` | Workers / Probe / Doctor | `claude-code-acp` | 覆盖 `claude-acp` 命令。 |
-| `ENGINEER_WIKI_CODEX_ACP_COMMAND` | Workers / Probe / Doctor | `codex-acp` | 覆盖 `codex-acp` 命令。 |
-| `ENGINEER_WIKI_CUSTOM_ACP_READ_COMMAND` | Workers / Probe / Doctor | *(必填，当选用 `custom-acp`)* | 自定义只读 ACP 命令（支持 JSON 数组或 shell 风格拆分，用于 Query / DeepQuery / AI Review）。 |
-| `ENGINEER_WIKI_CUSTOM_ACP_WRITE_COMMAND` | Production Worker / Doctor | *(必填，当选用 `custom-acp`)* | 自定义可写 ACP 命令（用于 Production Ingest / Update）。 |
+| `ENGINEER_WIKI_CLAUDE_ACP_BIN` | Workers / Probe / Doctor | `claude-code-acp` | 覆盖 `claude-acp` 可执行文件或路径。 |
+| `ENGINEER_WIKI_CODEX_ACP_BIN` | Workers / Probe / Doctor | `codex-acp` | 覆盖 `codex-acp` 可执行文件或路径。 |
+| `ENGINEER_WIKI_ACP_READ_COMMAND` | Workers / Probe / Doctor | *(当选用 `custom-acp` 时必填，或回退 `ENGINEER_WIKI_ACP_COMMAND`)* | 自定义只读 ACP 命令（支持 JSON 数组或命令行字符串，用于 Query / DeepQuery / AI Review）。 |
+| `ENGINEER_WIKI_ACP_COMMAND` | Workers / Probe / Doctor | *(可选)* | `custom-acp` 只读模式的回退命令（未设 `ENGINEER_WIKI_ACP_READ_COMMAND` 时使用）。 |
+| `ENGINEER_WIKI_ACP_WRITE_COMMAND` | Production Worker / Doctor | *(当选用 `custom-acp` 写入时必填)* | 自定义可写 ACP 命令（用于 Production Ingest / Update，拒绝静默复用只读命令）。 |
 | `ENGINEER_WIKI_API_PORT` | Launch / Vite dev proxy | `8000` | Web API 监听端口（`engineer-wiki-launch --api-port <port>` 会自动传递）。 |
 | `ENGINEER_WIKI_SERVE_DIST` | Web API | `0` | 设为 `1` 时由 FastAPI 单端口托管 `apps/web/frontend/dist`（对应 `engineer-wiki-launch --serve-dist`）。 |
-| `ENGINEER_WIKI_CONFIG` | MCP / Doctor（通过 `--config`） | `apps/web/config.yaml` | 显式配置文件路径；CLI 支持 `--config <path>`。 |
-| `ENGINEER_WIKI_MCP_PRINCIPAL` | `engineer-wiki-mcp` | *(或 `--principal` 参数)* | MCP 请求绑定的本地账号用户名，所有工具调用均按该账号实时校验 RBAC 与 Raw Grant。 |
 
 ---
 
-## 3. `engineer-wiki-mcp` 完整工具与权限矩阵
-
-`engineer-wiki-mcp` 通过 stdio JSON-RPC 2.0（支持协议版本 `2025-06-18` / `2025-03-26` / `2024-11-05`）向外部 IDE / Agent 客户端暴露只读知识库与源码能力，所有调用均复用本地账号 RBAC，不绕过 `source_intersection` 或 `quarantined` 隔离策略。
-
-| 工具名 | 最低权限要求 | 功能说明 |
-|---|---|---|
-| `wiki_list_kbs` | 已启用本地账号 | 列出当前账号具备 `kb.read` 的知识库与发布状态。 |
-| `wiki_list_pages` | `kb.read`（及快照可见性） | 列出指定知识库当前 Published Snapshot 的页面清单。 |
-| `wiki_read_page` | `kb.read`（及快照可见性） | 读取指定页面完整 Markdown 与元信息。 |
-| `wiki_search` | `kb.read`（及快照可见性） | 在当前 Published Snapshot 的版本化索引中全文检索。 |
-| `wiki_graph` | `kb.read`（及快照可见性） | 返回当前 Published Snapshot 的页面链接图谱。 |
-| `wiki_code_intel` | `kb.read` + 目标源 `raw.read` | 在固定 Revision 的 SQLite Code Graph 上执行符号检索、调用链追踪与概念/影响查询。 |
-| `wiki_read_raw_evidence` | `kb.read` + 目标源 `raw.read` | 从固定 Revision 读取受限行范围源码或 DOCX 结构化 Block，返回规范 Evidence Locator。 |
-| `wiki_raw_impact` | `kb.produce` + 依赖源全部 `raw.read` | 对比当前本地 Raw Source 与已发布快照的差异，返回受影响/未知页面与诊断信息。 |
-
-### 客户端配置示例（Claude Desktop / Cursor / TRAE MCP）
-
-```json
-{
-  "mcpServers": {
-    "engineer-wiki": {
-      "command": "/path/to/.venv/bin/engineer-wiki-mcp",
-      "args": [
-        "--config", "/path/to/engineer-wiki/apps/web/config.yaml",
-        "--principal", "your.username"
-      ]
-    }
-  }
-}
-```
-
----
-
-## 4. 生产 HTTPS 反向代理部署
+## 3. 生产 HTTPS 反向代理部署
 
 生产多人环境必须通过 HTTPS 反向代理暴露服务（启用 `__Host-` Secure Cookie），避免明文 HTTP 传输凭据与会话 Cookie。
 
-### 4.1 构建前端并单端口运行 API
+### 3.1 构建前端并单端口运行 API
 
 ```bash
 # 1. 构建前端静态产物
@@ -93,7 +58,7 @@ engineer-wiki-production-worker
 
 > **提示**：开发或单机试用可直接使用一键启动器：`engineer-wiki-launch --serve-dist --api-port 8000`（纯阅读模式可加 `--web-only`；非 TRAE 运行时可加 `--runtime claude-acp` 或 `--skip-probe`）。
 
-### 4.2 Caddy 反向代理示例（自动 HTTPS）
+### 3.2 Caddy 反向代理示例（自动 HTTPS）
 
 ```caddyfile
 wiki.example.internal {
@@ -105,7 +70,7 @@ wiki.example.internal {
 }
 ```
 
-### 4.3 Nginx 反向代理示例
+### 3.3 Nginx 反向代理示例
 
 ```nginx
 server {
@@ -128,15 +93,15 @@ server {
 
 ---
 
-## 5. 升级检查清单与常见错误码排障
+## 4. 升级检查清单与常见错误码排障
 
-### 5.1 版本升级前必做
+### 4.1 版本升级前必做
 
 1. **停止全部进程**（Web API + Query / DeepQuery / Production Workers）。
 2. **离线备份 SQLite 与 Artifacts**：可使用 `python apps/web/scripts/field_acceptance_helper.py rehearse-backup --database <runs.sqlite3> --backup-out <backup.sqlite3>` 验证一致性备份。
 3. 更新代码与依赖后运行 `engineer-wiki-doctor`，确认 schema 与配置全部 `OK` 后再重启服务。
 
-### 5.2 常见错误码速查
+### 4.2 常见错误码速查
 
 | 错误码 / 现象 | 原因 | 处理方式 |
 |---|---|---|
