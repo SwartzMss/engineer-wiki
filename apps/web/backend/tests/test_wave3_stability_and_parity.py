@@ -20,10 +20,8 @@ from engineer_wiki_document import parse_document_bytes
 from engineer_wiki_web.code_intel_service import load_or_build_code_graph
 from engineer_wiki_web.deepquery_snapshot import build_raw_catalog, cleanup_raw_snapshot
 from engineer_wiki_web.markdown_footnotes import fenced_line_mask, footnote_definitions
-from engineer_wiki_web.mcp_server import SUPPORTED_PROTOCOL_VERSIONS, EngineerWikiMcpServer
 from engineer_wiki_web.models import KnowledgeBase, RawSource
 from engineer_wiki_web.run_store import RunStore
-from engineer_wiki_web.settings import Settings
 from engineer_wiki_web.snapshot_service import SnapshotService
 
 
@@ -209,18 +207,3 @@ def test_run_store_v15_fast_path_skips_write_lock_on_reopen(tmp_path: Path):
     finally:
         blocker.rollback()
         blocker.close()
-
-
-def test_mcp_protocol_fallback_prefers_latest_supported_version(tmp_path: Path):
-    server = EngineerWikiMcpServer(
-        Settings(workspace_root=tmp_path, config_path=tmp_path / "config.yaml", config_display_path="config.yaml"),
-        principal_username="admin",
-    )
-    resp = server.handle_message({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "initialize",
-        "params": {"protocolVersion": "2099-01-01"},
-    })
-    assert resp is not None
-    assert resp["result"]["protocolVersion"] == SUPPORTED_PROTOCOL_VERSIONS[0]

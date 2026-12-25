@@ -11,7 +11,6 @@
 | 引用阅读 | 从对话打开 Markdown 正文，浏览页内链接、图片和 Mermaid 图表 |
 | 知识生产 | 提交 Ingest / Update，由独立 Worker 交付候选并自动执行确定性 Lint、来源核验与只读 AI Review |
 | 影响诊断与发布 | 行号漂移、页面新鲜度、孤儿页与调用链传递影响分析；一键定向 Update；审核审批、原子发布与回滚 |
-| 只读 MCP Server | 通过 `engineer-wiki-mcp` 以实时 ACL 约束开放给本地 Coding Agents |
 
 首次导入建立正式版本。此后编辑原目录不会自动发布；显式重新导入也要经过候选审核。详见[架构与职责](docs/architecture.md)和[实机验收](docs/acceptance.md)。
 

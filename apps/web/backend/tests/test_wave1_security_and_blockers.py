@@ -16,7 +16,6 @@ from engineer_wiki_web import code_intel_service, production_worker
 from engineer_wiki_web.acp_client import HostStopUnconfirmed
 from engineer_wiki_web.authorization import AuthorizationDenied, AuthorizationStore, Principal
 from engineer_wiki_web.local_auth import LocalAuthStore
-from engineer_wiki_web.mcp_server import EngineerWikiMcpServer, McpError
 from engineer_wiki_web.production_models import ProductionJobCreateRequest
 from engineer_wiki_web.production_store import ProductionJobStore
 from engineer_wiki_web.production_worker import ProductionWorker
@@ -614,100 +613,3 @@ def test_kb_admin_cannot_self_escalate_or_grant_declassify_or_enumerate_hidden_r
         },
     )
     assert rollback_probe.status_code == 403
-
-
-# ---------------------------------------------------------------------------
-# P1-4: MCP raw revision override rejects branch/ref names & off-branch commits
-# ---------------------------------------------------------------------------
-
-
-def test_mcp_raw_revision_rejects_ref_names_and_unallowlisted_branch_commits(tmp_path: Path):
-    repo = tmp_path / "repo"
-    main_commit = _init_git_repo(repo, {"app.py": "VALUE = 1\n"}, "main commit")
-
-    # Create a separate unallowlisted branch with a secret commit not in `main`.
-    _git(repo, "checkout", "-b", "secret-branch")
-    (repo / "secret.py").write_text("SECRET = 'top-secret'\n", encoding="utf-8")
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "secret commit")
-    secret_commit = _git(repo, "rev-parse", "HEAD")
-    _git(repo, "checkout", "main")
-
-    wiki_dir = tmp_path / "wiki"
-    wiki_dir.mkdir(parents=True)
-    (wiki_dir / "index.md").write_text(
-        f"# Demo\n\nApp value.[^a]\n\n[^a]: source=code; revision={main_commit}; locator=git.line_range(app.py#L1-L1)\n",
-        encoding="utf-8",
-    )
-
-    config_path = tmp_path / "config.yaml"
-    config_path.write_text(
-        yaml.safe_dump({
-            "schema_version": 1,
-            "workspace_root": ".",
-            "knowledge_bases": [{
-                "knowledge_base_id": "demo",
-                "display_name": "Demo",
-                "path": "wiki",
-                "raw_sources": [{
-                    "id": "code",
-                    "adapter": "git",
-                    "location": "repo",
-                    "ref": "main",
-                }],
-            }],
-        }),
-        encoding="utf-8",
-    )
-
-    store = RunStore.for_workspace(tmp_path)
-    auth = LocalAuthStore(store)
-    acl = AuthorizationStore(store)
-    admin_user = auth.create_initial_admin("wiki.admin", "correct horse battery staple")
-    admin = Principal.from_user(admin_user)
-    acl.grant_raw_read(admin, admin_user["user_id"], "demo", "code", "allow main repo")
-
-    settings = Settings.from_config_path(config_path)
-    from engineer_wiki_web.config import load_config
-    kb = load_config(settings).config.knowledge_bases[0]
-    SnapshotService(store, tmp_path).import_initial(
-        kb,
-        admin,
-        InitialImportRequest(
-            contract_version="1",
-            idempotency_key="init-mcp-branch-001",
-            reason="init",
-            file_classifications={},
-        ),
-    )
-
-    server = EngineerWikiMcpServer(settings, principal_username="wiki.admin")
-
-    # 1. Valid ancestor commit on `main` succeeds.
-    ok = server.call_tool("wiki_read_raw_evidence", {
-        "knowledge_base_id": "demo",
-        "source_id": "code",
-        "path": "app.py",
-        "revision": main_commit,
-    })
-    assert ok["revision"] == main_commit
-
-    # 2. Branch/ref name is rejected.
-    with pytest.raises(McpError) as exc_ref:
-        server.call_tool("wiki_read_raw_evidence", {
-            "knowledge_base_id": "demo",
-            "source_id": "code",
-            "path": "secret.py",
-            "revision": "refs/heads/secret-branch",
-        })
-    assert exc_ref.value.code == "INVALID_PARAMS"
-
-    # 3. Full SHA from an unallowlisted branch is rejected via ancestry check.
-    with pytest.raises(McpError) as exc_branch:
-        server.call_tool("wiki_read_raw_evidence", {
-            "knowledge_base_id": "demo",
-            "source_id": "code",
-            "path": "secret.py",
-            "revision": secret_commit,
-        })
-    assert exc_branch.value.code == "RAW_ACCESS_DENIED"
