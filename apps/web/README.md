@@ -7,10 +7,10 @@
 | 冷启动初始化（Web Init） | 在 Web 端完成 Raw Source 轻量发现、能力体检、基线 `index.md` 生成或已有目录导入，一键建立 Release #1 |
 | 系统管理与授权 | 管理员可视化创建/启停本地账号、分配 KB 角色、授予/撤销 `raw.read` 与特殊权限，查看运行时状态与审计日志 |
 | 普通对话 | 通过可插拔 ACP Runtime 查询 Published Wiki 快照，支持页面引用、多轮对话、历史和取消 |
-| 深度对话 | 结合 Wiki、固定 Revision 代码图谱（`wiki-code-intel`）与按需源码/DOCX 证据核验 |
+| 深度对话 | 结合 Wiki 与按需源码/DOCX 证据核验 |
 | 引用阅读 | 从对话打开 Markdown 正文，浏览页内链接、图片和 Mermaid 图表 |
 | 知识生产 | 提交 Ingest / Update，由独立 Worker 交付候选并自动执行确定性 Lint、来源核验与只读 AI Review |
-| 影响诊断与发布 | 行号漂移、页面新鲜度、孤儿页与调用链传递影响分析；一键定向 Update；审核审批、原子发布与回滚 |
+| 影响诊断与发布 | 行号漂移、页面新鲜度、孤儿页与文件级来源变更影响分析；一键定向 Update；审核审批、原子发布与回滚 |
 
 首次导入建立正式版本。此后编辑原目录不会自动发布；显式重新导入也要经过候选审核。详见[架构与职责](docs/architecture.md)和[实机验收](docs/acceptance.md)。
 
@@ -31,7 +31,6 @@ engineer-wiki/
 │   ├── config.yaml              # 本机 / 部署实例配置，不提交 Git
 │   └── examples/wiki/
 ├── packages/wiki-document/
-├── packages/wiki-code-intel/
 ├── packages/wiki-skills/
 └── knowledge/                   # 可选：自己的知识目录
 ~~~
@@ -46,7 +45,7 @@ engineer-wiki/
 
 ### 2. 安装依赖与初始化管理员
 
-从 Monorepo 根目录执行。安装器会自动把共享 DOCX Parser、代码图谱引擎（`wiki-code-intel`）和 Web 后端安装到同一个 Python 环境，还可通过 `--skills-target` 一步同步全局 Wiki Skills：
+从 Monorepo 根目录执行。安装器会自动把共享 DOCX Parser 和 Web 后端安装到同一个 Python 环境，还可通过 `--skills-target` 一步同步全局 Wiki Skills：
 
 Linux：
 

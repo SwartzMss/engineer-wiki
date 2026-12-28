@@ -7,11 +7,6 @@ import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .code_intel_service import (
-    CodeIntelError,
-    analyze_source_code_intel_impact,
-    code_intel_available,
-)
 from .deepquery_snapshot import (
     RawSnapshotError,
     _read_catalogued_source_bytes,
@@ -251,12 +246,11 @@ def analyze_raw_revision_impact(
             "status": "no_raw_dependencies",
             "summary": {
                 "source_count": 0, "changed_source_count": 0, "unknown_source_count": 0,
-                "affected_page_count": 0, "transitive_affected_page_count": 0,
+                "affected_page_count": 0,
                 "unknown_page_count": 0, "unaffected_reference_count": 0,
                 "line_drift_warning_count": 0,
                 "orphan_page_count": len(orphan_pages),
                 "needs_revision_bump_page_count": 0,
-                "code_intel_enabled": code_intel_available(),
             },
             "sources": [],
             "pages": [],
@@ -405,16 +399,7 @@ def analyze_raw_revision_impact(
                 "status": "unknown",
                 "changed_file_count": None,
                 "affected_reference_count": 0,
-                "transitive_affected_reference_count": 0,
                 "unknown_reference_count": 0,
-                "code_intel": {
-                    "status": "skipped",
-                    "directly_affected_symbol_count": 0,
-                    "propagated_caller_count": 0,
-                    "propagated_file_count": 0,
-                    "affected_concepts": [],
-                    "unindexed_or_unknown_files": [],
-                },
                 "message": None,
             }
             try:
@@ -583,78 +568,9 @@ def analyze_raw_revision_impact(
                     excluded_tokens={source_id, knowledge_base.knowledge_base_id},
                 )
 
-            # Optional Code Intelligence call-graph propagation for Git sources with changed files.
-            if source.adapter == "git" and changed_paths:
-                try:
-                    ci_impact = analyze_source_code_intel_impact(
-                        run_store.database_path.parent,
-                        knowledge_base.knowledge_base_id,
-                        current_source,
-                        sorted(changed_paths),
-                        max_propagation_depth=3,
-                    )
-                except CodeIntelError as error:
-                    ci_impact = {
-                        "status": "unavailable",
-                        "reason": str(error),
-                        "propagated_files": {},
-                        "directly_affected_symbol_count": 0,
-                        "propagated_caller_count": 0,
-                        "affected_concepts": [],
-                        "unindexed_or_unknown_files": sorted(changed_paths),
-                    }
-                propagated_files = ci_impact.get("propagated_files") or {}
-                source_summary["code_intel"] = {
-                    "status": ci_impact["status"],
-                    "index_stats": ci_impact.get("index_stats"),
-                    "directly_affected_symbol_count": ci_impact.get("directly_affected_symbol_count", 0),
-                    "propagated_caller_count": ci_impact.get("propagated_caller_count", 0),
-                    "propagated_file_count": len(propagated_files),
-                    "affected_concepts": ci_impact.get("affected_concepts", []),
-                    "unindexed_or_unknown_files": ci_impact.get("unindexed_or_unknown_files", []),
-                }
-                if ci_impact["status"] == "analyzed" and propagated_files:
-                    for record in source_references:
-                        if (
-                            record["status"] == "unaffected"
-                            and record.get("previous_revision") != current_source.revision
-                            and record.get("raw_path") in propagated_files
-                        ):
-                            paths = propagated_files[record["raw_path"]][:10]
-                            record["status"] = "affected"
-                            record["impact_kind"] = "transitive_code_intel"
-                            record["propagation_paths"] = paths
-                            record["reason"] = (
-                                "直接引用的 Raw 文件内容未变，但代码调用图传播显示其调用或导入了本次变更的符号/文件（间接影响）。"
-                            )
-            elif source.adapter == "filesystem":
-                source_summary["code_intel"] = {
-                    "status": "skipped_no_historical_diff",
-                    "reason": "Filesystem 来源不保存历史文件树，无法计算跨文件调用链传播。",
-                    "directly_affected_symbol_count": 0,
-                    "propagated_caller_count": 0,
-                    "propagated_file_count": 0,
-                    "affected_concepts": [],
-                    "unindexed_or_unknown_files": [],
-                }
-            else:
-                source_summary["code_intel"] = {
-                    "status": "skipped_no_changed_files",
-                    "directly_affected_symbol_count": 0,
-                    "propagated_caller_count": 0,
-                    "propagated_file_count": 0,
-                    "affected_concepts": [],
-                    "unindexed_or_unknown_files": [],
-                }
-
             affected_count = sum(item["status"] == "affected" for item in source_references)
-            transitive_affected_count = sum(
-                item["status"] == "affected" and item.get("impact_kind") == "transitive_code_intel"
-                for item in source_references
-            )
             unknown_count = sum(item["status"] == "unknown" for item in source_references)
             source_summary["affected_reference_count"] = affected_count
-            source_summary["transitive_affected_reference_count"] = transitive_affected_count
             source_summary["unknown_reference_count"] = unknown_count
             source_summary["changed_file_count"] = (
                 None if source.adapter == "git" and any(value is False or value == "limit" for value in revision_catalogs.values())
@@ -665,12 +581,7 @@ def analyze_raw_revision_impact(
             )
             if affected_count:
                 source_summary["status"] = "changed"
-                if affected_count == transitive_affected_count:
-                    source_summary["message"] = "直接引用文件未变，但代码调用图传播命中至少一条间接关联的 Evidence。"
-                elif transitive_affected_count:
-                    source_summary["message"] = "存在直接变更的 Evidence 文件及通过代码调用图传播命中的间接关联 Evidence。"
-                else:
-                    source_summary["message"] = "至少一条已引用 Evidence 的 Raw 文件发生变化。"
+                source_summary["message"] = "至少一条已引用 Evidence 的 Raw 文件发生变化。"
             elif unknown_count:
                 source_summary["status"] = "unknown"
                 source_summary["message"] = "部分 Evidence 无法与当前来源内容可靠比较。"
@@ -762,8 +673,6 @@ def analyze_raw_revision_impact(
     unaffected_reference_count = 0
     for page in sources_by_page.values():
         affected = [item for item in page["references"] if item["status"] == "affected"]
-        direct_affected = [item for item in affected if item.get("impact_kind") != "transitive_code_intel"]
-        transitive_affected = [item for item in affected if item.get("impact_kind") == "transitive_code_intel"]
         unknown = [item for item in page["references"] if item["status"] == "unknown"]
         unaffected_reference_count += sum(item["status"] == "unaffected" for item in page["references"])
         if affected:
@@ -776,17 +685,12 @@ def analyze_raw_revision_impact(
             **page,
             "status": status,
             "affected_reference_count": len(affected),
-            "direct_affected_reference_count": len(direct_affected),
-            "transitive_affected_reference_count": len(transitive_affected),
+            "direct_affected_reference_count": len(affected),
             "unknown_reference_count": len(unknown),
         })
     impacted_pages.sort(key=lambda item: (item["status"] != "affected", item["path"]))
 
     affected_page_count = sum(item["status"] == "affected" for item in impacted_pages)
-    transitive_affected_page_count = sum(
-        item["status"] == "affected" and item["transitive_affected_reference_count"] > 0
-        for item in impacted_pages
-    )
     unknown_page_count = sum(item["status"] == "unknown" for item in impacted_pages)
     changed_source_count = sum(
         isinstance(item.get("current_revision"), str)
@@ -812,9 +716,8 @@ def analyze_raw_revision_impact(
     limitations = [
         "影响分析只根据已记录的 Evidence Source / Revision / Locator 建立映射，不推断未声明的语义依赖。",
         "Git 以文件级 Blob SHA 比较；文件发生变化即标记引用受影响，不声称已证明具体行或段落的语义变化。",
-        "Git 来源的代码调用图传播仅覆盖静态可解析的 Python / TypeScript / JavaScript / C / C++ 符号与导入关系；未入图谱的文件或动态分发保留在 code_intel.unindexed_or_unknown_files，不声称无间接影响。",
         "行号漂移诊断仅针对文本行范围 Locator 与陈述中的代码标识符做启发式定位提示，不替代人工语义审核，也不将受影响或未知引用降级为未受影响。",
-        "Filesystem 不保存历史文件内容；Revision 变化后仅能用 Evidence 的 file_sha256 比较，缺少摘要时标记未知，也不执行跨文件调用链传播。",
+        "Filesystem 不保存历史文件内容；Revision 变化后仅能用 Evidence 的 file_sha256 比较，缺少摘要时标记未知。",
         "当前 Revision 取自本地已配置的 Raw Source；分析不会自动 fetch 远程 Git 更新。",
         f"每个 Git Raw Source 最多重开 {_MAX_HISTORICAL_REVISION_CATALOGS_PER_SOURCE} 个历史 Revision；超出部分标记为未知。",
     ]
@@ -829,13 +732,11 @@ def analyze_raw_revision_impact(
             "changed_source_count": changed_source_count,
             "unknown_source_count": unknown_source_count,
             "affected_page_count": affected_page_count,
-            "transitive_affected_page_count": transitive_affected_page_count,
             "unknown_page_count": unknown_page_count,
             "unaffected_reference_count": unaffected_reference_count,
             "line_drift_warning_count": len(line_drift_warnings),
             "orphan_page_count": len(orphan_pages),
             "needs_revision_bump_page_count": freshness_counts["needs_revision_bump"],
-            "code_intel_enabled": code_intel_available(),
         },
         "sources": source_results,
         "pages": impacted_pages,

@@ -53,7 +53,7 @@ jobs:
           import tomllib
           from pathlib import Path
 
-          for package in ("apps/web", "packages/wiki-document", "packages/wiki-code-intel"):
+          for package in ("apps/web", "packages/wiki-document"):
               config = tomllib.loads(Path(package, "pyproject.toml").read_text(encoding="utf-8"))
               project = config["project"]
               print(*config["build-system"]["requires"], sep="\n")

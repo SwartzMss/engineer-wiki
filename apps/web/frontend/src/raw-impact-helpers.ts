@@ -1,15 +1,13 @@
 import type {
-  RawImpactCodeIntelSummary,
   RawImpactLineDrift,
   RawImpactPage,
-  RawImpactPropagationPath,
   RawImpactReference,
   RawRevisionImpact,
   WikiPageFreshness,
 } from './types';
 
-export type ImpactPageFilter = 'all' | 'direct' | 'transitive' | 'line_drift' | 'unknown';
-export type PageImpactCategory = 'direct' | 'transitive' | 'mixed' | 'unknown';
+export type ImpactPageFilter = 'all' | 'direct' | 'line_drift' | 'unknown';
+export type PageImpactCategory = 'direct' | 'unknown';
 
 const DRIFT_WARNING_STATUSES = new Set<RawImpactLineDrift['status']>([
   'out_of_bounds',
@@ -23,39 +21,21 @@ export function isLineDriftWarning(drift: RawImpactLineDrift | null | undefined)
 }
 
 export function pageImpactCategory(page: RawImpactPage): PageImpactCategory {
-  if (page.status !== 'affected') return 'unknown';
-  const direct = page.direct_affected_reference_count
-    ?? page.references.filter(ref => ref.status === 'affected' && ref.impact_kind !== 'transitive_code_intel').length;
-  const transitive = page.transitive_affected_reference_count
-    ?? page.references.filter(ref => ref.status === 'affected' && ref.impact_kind === 'transitive_code_intel').length;
-  if (direct > 0 && transitive > 0) return 'mixed';
-  if (transitive > 0 && direct === 0) return 'transitive';
-  return 'direct';
+  return page.status === 'affected' ? 'direct' : 'unknown';
 }
 
 export function pageStatusLabel(page: RawImpactPage): string {
-  const category = pageImpactCategory(page);
-  if (category === 'transitive') return '调用链间接影响';
-  if (category === 'mixed') return '直接 + 间接影响';
-  if (category === 'direct') return 'Evidence 文件变化';
-  return '影响未知';
+  return pageImpactCategory(page) === 'direct' ? 'Evidence 文件变化' : '影响未知';
 }
 
 export function pageTone(page: RawImpactPage): string {
-  const category = pageImpactCategory(page);
-  if (category === 'transitive') return 'is-transitive';
-  if (category === 'mixed') return 'is-mixed';
-  if (category === 'direct') return 'is-affected';
-  return 'is-unknown';
+  return pageImpactCategory(page) === 'direct' ? 'is-affected' : 'is-unknown';
 }
 
 export function referenceImpactMeta(
   reference: RawImpactReference,
 ): { label: string; tone: string } | null {
   if (reference.status === 'affected') {
-    if (reference.impact_kind === 'transitive_code_intel') {
-      return { label: '调用链间接影响', tone: 'is-transitive' };
-    }
     return { label: '直接文件变化', tone: 'is-affected' };
   }
   if (reference.status === 'unknown') {
@@ -92,27 +72,6 @@ export function lineDriftMeta(
   return null;
 }
 
-export function codeIntelStatusLabel(ci: RawImpactCodeIntelSummary | undefined): string {
-  if (!ci) return '未启用';
-  return ({
-    analyzed: '代码图谱已分析',
-    skipped_no_historical_diff: 'Filesystem 无历史树',
-    skipped_no_changed_files: '无变更文件',
-    skipped: '未执行',
-    unavailable: '图谱引擎不可用',
-  } as Record<string, string>)[ci.status] ?? ci.status;
-}
-
-export function formatPropagationStep(step: RawImpactPropagationPath): string {
-  const hops = `${step.distance} 跳`;
-  if (step.kind === 'caller') {
-    const symbol = step.name || step.symbol_id || '调用方符号';
-    return `调用方 ${symbol} · ${hops}`;
-  }
-  const target = step.target_file || step.import_expr || '变更文件';
-  return `导入依赖 ${target} · ${hops}`;
-}
-
 export function hasLineDriftWarning(page: RawImpactPage): boolean {
   return page.references.some(ref => isLineDriftWarning(ref.line_drift));
 }
@@ -124,8 +83,7 @@ export function filterImpactPages(
   if (filter === 'all') return pages;
   return pages.filter(page => {
     const category = pageImpactCategory(page);
-    if (filter === 'direct') return category === 'direct' || category === 'mixed';
-    if (filter === 'transitive') return category === 'transitive' || category === 'mixed';
+    if (filter === 'direct') return category === 'direct';
     if (filter === 'line_drift') return hasLineDriftWarning(page);
     if (filter === 'unknown') return category === 'unknown';
     return true;
@@ -137,7 +95,6 @@ export function freshnessLabel(key: WikiPageFreshness): string {
     fresh: '最新',
     needs_revision_bump: '仅需更新版本号',
     stale_direct: '直接变更过期',
-    stale_transitive: '调用链间接过期',
     unknown: '影响未知',
     untracked: '无 Raw 脚注',
   } as Record<WikiPageFreshness, string>)[key] ?? key;
@@ -149,12 +106,6 @@ export function buildUpdateJobGoal(
 ): string {
   const selectedSet = new Set(selectedPaths);
   const selectedPages = analysis.pages.filter(page => selectedSet.has(page.path));
-  const transitivePages = selectedPages
-    .filter(page => {
-      const cat = pageImpactCategory(page);
-      return cat === 'transitive' || cat === 'mixed';
-    })
-    .map(page => page.path);
   const driftPages = selectedPages
     .filter(page => hasLineDriftWarning(page))
     .map(page => page.path);
@@ -166,9 +117,6 @@ export function buildUpdateJobGoal(
     '本次影响分析绑定 Snapshot：' + analysis.snapshot_id,
     '选定页面：' + selectedPaths.join(', '),
   ];
-  if (transitivePages.length > 0) {
-    lines.push('包含代码调用链间接影响页面（需结合 code_intel 核对上下游行为变化）：' + transitivePages.join(', '));
-  }
   if (driftPages.length > 0) {
     lines.push('包含行号漂移告警页面（需重新校准精确行号 Locator）：' + driftPages.join(', '));
   }

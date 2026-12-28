@@ -275,8 +275,7 @@ export default function KnowledgeBaseInitWizard({
                       {source.status === 'ready' ? (
                         <>
                           Revision <code>{shortInitRevision(source.revision)}</code> ·
-                          共 {source.file_count} 个文件 ·
-                          代码图谱可索引 {source.code_intel_file_count} 个
+                          共 {source.file_count} 个文件
                           {source.docx_count > 0 ? ` · DOCX ${source.docx_count} 个` : ''}
                         </>
                       ) : source.message}

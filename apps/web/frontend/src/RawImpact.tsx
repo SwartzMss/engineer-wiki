@@ -6,7 +6,6 @@ import {
   Clock3,
   FileWarning,
   GitBranch,
-  Network,
   RefreshCw,
   Send,
 } from 'lucide-react';
@@ -18,9 +17,7 @@ import {
 import type { ProductionJob } from './api';
 import {
   buildUpdateJobGoal,
-  codeIntelStatusLabel,
   filterImpactPages,
-  formatPropagationStep,
   freshnessLabel,
   hasLineDriftWarning,
   lineDriftMeta,
@@ -37,7 +34,6 @@ const FRESHNESS_ORDER: WikiPageFreshness[] = [
   'fresh',
   'needs_revision_bump',
   'stale_direct',
-  'stale_transitive',
   'unknown',
   'untracked',
 ];
@@ -124,14 +120,7 @@ export default function RawImpactAnalysis({ knowledgeBaseId }: { knowledgeBaseId
   );
   const filterCounts = useMemo(() => ({
     all: pages.length,
-    direct: pages.filter(p => {
-      const c = pageImpactCategory(p);
-      return c === 'direct' || c === 'mixed';
-    }).length,
-    transitive: pages.filter(p => {
-      const c = pageImpactCategory(p);
-      return c === 'transitive' || c === 'mixed';
-    }).length,
+    direct: pages.filter(p => pageImpactCategory(p) === 'direct').length,
     line_drift: pages.filter(p => hasLineDriftWarning(p)).length,
     unknown: pages.filter(p => pageImpactCategory(p) === 'unknown').length,
   }), [pages]);
@@ -194,7 +183,6 @@ export default function RawImpactAnalysis({ knowledgeBaseId }: { knowledgeBaseId
     }
   }
 
-  const transitivePageCount = analysis?.summary.transitive_affected_page_count ?? 0;
   const lineDriftCount = analysis?.summary.line_drift_warning_count ?? 0;
   const diagnostics = analysis?.diagnostics;
 
@@ -202,9 +190,9 @@ export default function RawImpactAnalysis({ knowledgeBaseId }: { knowledgeBaseId
     <main className="workspace-content raw-impact">
       <header className="raw-impact-header">
         <div>
-          <p className="workspace-eyebrow">SOURCE / REVISION / CODE INTEL / STALENESS</p>
+          <p className="workspace-eyebrow">SOURCE / REVISION / STALENESS</p>
           <h1>Raw Revision 影响分析</h1>
-          <p>比较正式 Wiki 所引用的历史版本与当前本地 Raw Source，叠加代码调用链间接传播、行号漂移与孤儿页诊断；不会自动 fetch 远程仓库。</p>
+          <p>比较正式 Wiki 所引用的历史版本与当前本地 Raw Source，叠加行号漂移与孤儿页诊断；不会自动 fetch 远程仓库。</p>
         </div>
         <button type="button" className="icon-button" onClick={() => void load()} disabled={loading}>
           <RefreshCw size={15} className={loading ? 'spin' : ''} />重新分析
@@ -220,7 +208,6 @@ export default function RawImpactAnalysis({ knowledgeBaseId }: { knowledgeBaseId
             <div><span>正式 Release</span><strong>#{analysis.release_sequence}</strong></div>
             <div><span>检查来源</span><strong>{analysis.summary.source_count}</strong></div>
             <div><span>受影响页面</span><strong>{analysis.summary.affected_page_count}</strong></div>
-            <div><span>调用链间接影响</span><strong>{transitivePageCount}</strong></div>
             <div><span>行号漂移告警</span><strong>{lineDriftCount}</strong></div>
             <div><span>影响未知</span><strong>{analysis.summary.unknown_page_count}</strong></div>
           </section>
@@ -252,41 +239,6 @@ export default function RawImpactAnalysis({ knowledgeBaseId }: { knowledgeBaseId
                       <div><dt>变化文件</dt><dd>{source.changed_file_count === null ? '未知' : source.changed_file_count}</dd></div>
                     </dl>
                     {source.message && <p>{source.message}</p>}
-                    {source.code_intel && (
-                      <div className="raw-impact-code-intel">
-                        <div className="raw-impact-code-intel-head">
-                          <span><Network size={14} /> 代码图谱传播：{codeIntelStatusLabel(source.code_intel)}</span>
-                          {source.code_intel.status === 'analyzed' && (
-                            <small>
-                              直接符号 {source.code_intel.directly_affected_symbol_count} ·
-                              传播调用方 {source.code_intel.propagated_caller_count} ·
-                              间接命中文件 {source.code_intel.propagated_file_count}
-                            </small>
-                          )}
-                        </div>
-                        {source.code_intel.affected_concepts.length > 0 && (
-                          <div className="raw-impact-chip-row">
-                            <span className="raw-impact-chip-label">受影响概念：</span>
-                            {source.code_intel.affected_concepts.map(concept => (
-                              <span key={concept.concept_id} className="raw-impact-chip is-concept">
-                                {concept.name}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                        {source.code_intel.unindexed_or_unknown_files.length > 0 && (
-                          <div className="raw-impact-chip-row">
-                            <span className="raw-impact-chip-label">未入图谱变更文件（保守不排除间接影响）：</span>
-                            {source.code_intel.unindexed_or_unknown_files.slice(0, 8).map(filePath => (
-                              <code key={filePath} className="raw-impact-chip is-unindexed">{filePath}</code>
-                            ))}
-                            {source.code_intel.unindexed_or_unknown_files.length > 8 && (
-                              <small>等 {source.code_intel.unindexed_or_unknown_files.length} 个文件</small>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
                   </article>
                 ))}
               </div>
@@ -297,7 +249,7 @@ export default function RawImpactAnalysis({ knowledgeBaseId }: { knowledgeBaseId
             <div className="raw-impact-section-heading">
               <div>
                 <h2 id="raw-impact-pages-title"><FileWarning size={17} /> 受影响的 Wiki 页面</h2>
-                <p>默认勾选可确认受影响（含代码调用链间接影响）的页面；影响未知的页面需要人工判断后再选择。</p>
+                <p>默认勾选可确认受影响的页面；影响未知的页面需要人工判断后再选择。</p>
               </div>
               <span className="raw-impact-selected">已选 {selectedCount} / {MAX_SELECTED_PATHS} 个页面</span>
             </div>
@@ -307,7 +259,6 @@ export default function RawImpactAnalysis({ knowledgeBaseId }: { knowledgeBaseId
                   [
                     ['all', '全部'],
                     ['direct', '直接变化'],
-                    ['transitive', '调用链间接影响'],
                     ['line_drift', '行号漂移'],
                     ['unknown', '影响未知'],
                   ] as [ImpactPageFilter, string][]
@@ -349,10 +300,9 @@ export default function RawImpactAnalysis({ knowledgeBaseId }: { knowledgeBaseId
                       {page.references.map((reference, index) => {
                         const refMeta = referenceImpactMeta(reference);
                         const driftMeta = lineDriftMeta(reference.line_drift);
-                        const propPaths = reference.propagation_paths ?? [];
                         return (
                           <div key={reference.source_id + ':' + reference.previous_revision + ':' + reference.locator + ':' + index}
-                            className={'raw-impact-evidence' + (reference.impact_kind === 'transitive_code_intel' ? ' is-transitive' : '')}>
+                            className="raw-impact-evidence">
                             <div>
                               <strong>{reference.source_id ?? '未分类来源'}</strong>
                               <code>{reference.locator ?? '缺少 Locator'}</code>
@@ -371,21 +321,6 @@ export default function RawImpactAnalysis({ knowledgeBaseId }: { knowledgeBaseId
                               <p className="raw-impact-drift-note">
                                 <AlertTriangle size={13} /> {reference.line_drift.message}
                               </p>
-                            )}
-                            {propPaths.length > 0 && (
-                              <div className="raw-impact-propagation" aria-label="代码调用链传播路径">
-                                <span className="raw-impact-propagation-title">
-                                  <Network size={13} /> 调用链传播路径
-                                </span>
-                                <ul>
-                                  {propPaths.map((step, stepIdx) => (
-                                    <li key={(step.symbol_id ?? step.target_file ?? 'step') + ':' + stepIdx}>
-                                      <span>{formatPropagationStep(step)}</span>
-                                      {step.call_site_locator && <code>{step.call_site_locator}</code>}
-                                    </li>
-                                  ))}
-                                </ul>
-                              </div>
                             )}
                             <small>旧 Revision：{shortRevision(reference.previous_revision)} · 当前：{shortRevision(reference.current_revision)}</small>
                           </div>

@@ -166,14 +166,12 @@ def test_init_preview_discovers_sources_formats_and_enforces_raw_acl(tmp_path: P
     by_id = {src["id"]: src for src in data["raw_sources"]}
     assert by_id["code-repo"]["status"] == "ready"
     assert by_id["code-repo"]["revision"] == ctx["git_rev"]
-    assert by_id["code-repo"]["code_intel_file_count"] == 1
     assert by_id["code-repo"]["unsupported_formats"] == [
         {"extension": ".pdf", "count": 1, "sample_paths": ["docs/spec.pdf"]},
     ]
     assert by_id["design-docs"]["status"] == "ready"
     assert by_id["design-docs"]["docx_count"] == 1
     assert data["capabilities"]["document_parser"]["needed"] is True
-    assert data["capabilities"]["code_intel"]["needed"] is True
 
 
 def test_init_scaffold_creates_published_head_without_mutating_workspace_and_is_idempotent(

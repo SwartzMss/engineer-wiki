@@ -39,16 +39,6 @@ export interface KnowledgeBaseCatalog {
   knowledge_bases: KnowledgeBase[];
 }
 
-export interface RawImpactPropagationPath {
-  kind: 'caller' | 'importer';
-  symbol_id?: string;
-  name?: string;
-  target_file?: string;
-  import_expr?: string | null;
-  distance: number;
-  call_site_locator?: string | null;
-}
-
 export interface RawImpactLineDrift {
   status: 'aligned' | 'shifted' | 'drifted' | 'symbol_missing' | 'out_of_bounds' | 'slice_changed' | 'not_checked';
   cited_line_start?: number | null;
@@ -72,8 +62,7 @@ export interface RawImpactReference {
   footnote_id: string | null;
   statement_excerpt: string | null;
   status: 'affected' | 'unaffected' | 'unknown';
-  impact_kind?: 'direct' | 'transitive_code_intel' | 'none' | 'unknown';
-  propagation_paths?: RawImpactPropagationPath[];
+  impact_kind?: 'direct' | 'none' | 'unknown';
   line_drift?: RawImpactLineDrift | null;
   reason: string;
 }
@@ -82,7 +71,6 @@ export type WikiPageFreshness =
   | 'fresh'
   | 'needs_revision_bump'
   | 'stale_direct'
-  | 'stale_transitive'
   | 'unknown'
   | 'untracked';
 
@@ -95,32 +83,7 @@ export interface RawImpactPage {
   freshness?: WikiPageFreshness;
   affected_reference_count: number;
   direct_affected_reference_count?: number;
-  transitive_affected_reference_count?: number;
   unknown_reference_count: number;
-}
-
-export interface RawImpactCodeIntelConcept {
-  concept_id: string;
-  name: string;
-  status: string;
-  matched_files: string[];
-}
-
-export interface RawImpactCodeIntelSummary {
-  status: string;
-  reason?: string | null;
-  index_stats?: {
-    files: number;
-    symbols: number;
-    call_edges_resolved: number;
-    call_edges_unresolved: number;
-    cache_hit: boolean;
-  } | null;
-  directly_affected_symbol_count: number;
-  propagated_caller_count: number;
-  propagated_file_count: number;
-  affected_concepts: RawImpactCodeIntelConcept[];
-  unindexed_or_unknown_files: string[];
 }
 
 export interface RawImpactSource {
@@ -131,9 +94,7 @@ export interface RawImpactSource {
   status: 'changed' | 'changed_unreferenced' | 'unchanged' | 'unknown';
   changed_file_count: number | null;
   affected_reference_count: number;
-  transitive_affected_reference_count?: number;
   unknown_reference_count: number;
-  code_intel?: RawImpactCodeIntelSummary;
   message: string | null;
 }
 
@@ -172,13 +133,11 @@ export interface RawRevisionImpact {
     changed_source_count: number;
     unknown_source_count: number;
     affected_page_count: number;
-    transitive_affected_page_count?: number;
     unknown_page_count: number;
     unaffected_reference_count: number;
     line_drift_warning_count?: number;
     orphan_page_count?: number;
     needs_revision_bump_page_count?: number;
-    code_intel_enabled?: boolean;
   };
   sources: RawImpactSource[];
   pages: RawImpactPage[];
@@ -307,7 +266,6 @@ export interface KnowledgeBaseInitRawSource {
   file_count: number;
   total_bytes: number;
   docx_count: number;
-  code_intel_file_count: number;
   unsupported_formats: KnowledgeBaseInitUnsupportedFormat[];
   message: string;
 }
@@ -358,7 +316,6 @@ export interface KnowledgeBaseInitPreview {
   capabilities: {
     git: KnowledgeBaseInitCapabilityItem;
     document_parser: KnowledgeBaseInitCapabilityItem;
-    code_intel: KnowledgeBaseInitCapabilityItem;
     skills: Record<string, KnowledgeBaseInitSkillItem>;
     default_runtime: string;
   };

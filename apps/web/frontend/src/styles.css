@@ -2105,25 +2105,6 @@ button, input, select, textarea { color: var(--label-primary); }
 .raw-impact-badge.is-transitive { border-color: #2f5b7c; color: #7cc4fa; background: rgba(56, 139, 253, .08); }
 .raw-impact-badge.is-drift { border-color: #785a2b; color: #f0b866; background: rgba(240, 184, 102, .08); }
 .raw-impact-badge.is-unknown { border-color: #665438; color: var(--warning); }
-.raw-impact-code-intel {
-  display: grid; gap: .45rem; padding: .6rem .7rem;
-  border: 1px solid color-mix(in srgb, var(--accent), transparent 65%); border-radius: .45rem;
-  background: var(--accent-wash);
-}
-.raw-impact-code-intel-head {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem;
-  font-size: .72rem; color: var(--accent);
-}
-.raw-impact-code-intel-head > span { display: inline-flex; align-items: center; gap: .35rem; font-weight: 600; }
-.raw-impact-code-intel-head small { color: var(--muted); font-size: .68rem; }
-.raw-impact-chip-row { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; font-size: .68rem; }
-.raw-impact-chip-label { color: var(--muted); }
-.raw-impact-chip {
-  display: inline-flex; align-items: center; padding: .1rem .42rem; border-radius: .3rem;
-  border: 1px solid var(--line); font-size: .66rem; overflow-wrap: anywhere;
-}
-.raw-impact-chip.is-concept { border-color: color-mix(in srgb, var(--accent), transparent 55%); color: var(--accent); background: var(--surface); }
-.raw-impact-chip.is-unindexed { border-color: color-mix(in srgb, var(--warning), transparent 45%); color: var(--warning); background: color-mix(in srgb, var(--warning), transparent 90%); }
 .raw-impact-filters { display: flex; flex-wrap: wrap; gap: .4rem; }
 .raw-impact-filter-pill {
   display: inline-flex; align-items: center; gap: .35rem; padding: .28rem .6rem;

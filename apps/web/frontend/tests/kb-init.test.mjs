@@ -43,14 +43,12 @@ function makePreview(overrides = {}) {
       file_count: 10,
       total_bytes: 1024,
       docx_count: 0,
-      code_intel_file_count: 8,
       unsupported_formats: [],
       message: '来源已就绪',
     }],
     capabilities: {
       git: { available: true, needed: true, message: 'Git 可用' },
       document_parser: { available: true, version: '1', needed: false, message: 'DOCX 解析器已就绪' },
-      code_intel: { available: true, needed: true, message: '代码图谱引擎已就绪' },
       skills: {
         'wiki-ingest': { status: 'available', installed: true, message: '已发现' },
         'wiki-update': { status: 'missing', installed: false, message: '未安装' },

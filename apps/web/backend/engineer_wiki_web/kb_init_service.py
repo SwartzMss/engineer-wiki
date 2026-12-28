@@ -22,7 +22,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .agent_runtime import default_runtime_id
 from .authorization import AuthorizationStore, Principal
-from .code_intel_service import CODE_INTEL_SUPPORTED_EXTENSIONS, code_intel_available
 from .deepquery_snapshot import (
     PARSER_VERSION,
     UNSUPPORTED_DOCUMENT_EXTENSIONS,
@@ -137,15 +136,12 @@ def _discover_single_raw_source(
             )
             captured = raw_catalog.sources[source.id]
             docx_count = 0
-            code_intel_count = 0
             unsupported_buckets: dict[str, list[str]] = {}
 
             for rel_path in sorted(captured.files):
                 suffix = Path(rel_path).suffix.lower()
                 if _is_document_path(rel_path):
                     docx_count += 1
-                if suffix in CODE_INTEL_SUPPORTED_EXTENSIONS:
-                    code_intel_count += 1
                 if suffix in UNSUPPORTED_DOCUMENT_EXTENSIONS:
                     unsupported_buckets.setdefault(suffix, []).append(rel_path)
 
@@ -169,7 +165,6 @@ def _discover_single_raw_source(
                 "file_count": captured.file_count,
                 "total_bytes": captured.total_bytes,
                 "docx_count": docx_count,
-                "code_intel_file_count": code_intel_count,
                 "unsupported_formats": unsupported_formats,
                 "message": "来源已就绪，已轻量固定当前版本。",
             }
@@ -186,7 +181,6 @@ def _discover_single_raw_source(
                 "file_count": 0,
                 "total_bytes": 0,
                 "docx_count": 0,
-                "code_intel_file_count": 0,
                 "unsupported_formats": [],
                 "message": str(error),
             }
@@ -294,7 +288,6 @@ def preview_knowledge_base_init(
                 "file_count": 0,
                 "total_bytes": 0,
                 "docx_count": 0,
-                "code_intel_file_count": 0,
                 "unsupported_formats": [],
                 "message": "当前账号缺少该来源的 raw.read 授权，跳过读取。",
             })
@@ -311,19 +304,13 @@ def preview_knowledge_base_init(
         actor, knowledge_base.knowledge_base_id, "kb.declassify"
     )
     has_docx = any(item["docx_count"] > 0 for item in raw_source_reports)
-    has_code = any(item["code_intel_file_count"] > 0 for item in raw_source_reports)
     doc_parser_available = PARSER_VERSION != "unavailable"
-    ci_available = code_intel_available()
     git_available = bool(shutil.which("git"))
     needs_git = any(source.adapter == "git" for source in knowledge_base.raw_sources)
 
     if has_docx and not doc_parser_available:
         warnings.append(
             "检测到 .docx 文档但 engineer-wiki-document 未安装，请运行 python apps/web/scripts/install.py。"
-        )
-    if has_code and not ci_available:
-        warnings.append(
-            "检测到代码文件但 engineer-wiki-code-intel 未安装，代码图谱加速暂不可用。"
         )
     if needs_git and not git_available:
         warnings.append("配置了 Git 来源但当前环境找不到 git 可执行文件。")
@@ -391,11 +378,6 @@ def preview_knowledge_base_init(
                 "version": PARSER_VERSION,
                 "needed": has_docx,
                 "message": "DOCX 解析器已就绪" if doc_parser_available else "DOCX 解析器未安装",
-            },
-            "code_intel": {
-                "available": ci_available,
-                "needed": has_code,
-                "message": "代码图谱引擎已就绪" if ci_available else "代码图谱引擎未安装",
             },
             "skills": skills_info,
             "default_runtime": default_runtime_id(),

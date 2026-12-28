@@ -54,13 +54,6 @@ export function initCapabilityRows(preview: KnowledgeBaseInitPreview): InitCapab
         ? `${capabilities.document_parser.message}（v${capabilities.document_parser.version ?? '1'}）`
         : capabilities.document_parser.message,
     },
-    {
-      key: 'code_intel',
-      label: '代码图谱引擎',
-      ok: capabilities.code_intel.available || !capabilities.code_intel.needed,
-      needed: capabilities.code_intel.needed,
-      detail: capabilities.code_intel.message,
-    },
   ];
 
   for (const skillName of ['wiki-ingest', 'wiki-update', 'wiki-query', 'wiki-deepquery']) {

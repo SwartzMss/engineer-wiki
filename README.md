@@ -2,14 +2,13 @@
 
 **Engineering Knowledge & Intelligence Platform**
 
-面向研发团队的工程知识管理与智能分析平台。统一工程知识冷启动初始化（Web Init）、生产（Ingest / Update）、代码图谱与设计文档证据核验、知识健康诊断、候选审核与原子发布。
+面向研发团队的工程知识管理与智能分析平台。统一工程知识冷启动初始化（Web Init）、生产（Ingest / Update）、源码与设计文档证据核验、知识健康诊断、候选审核与原子发布。
 
 ## 当前能力概览
 
 Monorepo 核心模块与实机验收闭环已全部完成并合入主干：
 
 - **全链路治理闭环**：本地账号与 RBAC/Raw 授权（含 Web「系统管理」面板）→ Web 一键 Init → Production Worker（Ingest / Update）→ 确定性 Lint + 来源核验 + 只读 AI Review → 审核中心审批 → 原子发布与回滚。
-- **代码图谱智能（`packages/wiki-code-intel`）**：固定 Revision 代码图谱与 SQLite 缓存，支持 DeepQuery / Production 的 `code_intel` 符号调用链导航，以及来源影响分析的传递调用传播。
 - **知识健康与影响诊断**：Raw Revision 变更影响分析、行号漂移检测与建议行号、页面新鲜度分类、孤儿页面发现，并支持一键发起定向 Update。
 - **多 Agent Runtime 支持**：内置 `trae-acp` / `claude-acp` / `codex-acp` / `custom-acp` 可插拔 ACP v1 运行时注册表。
 
@@ -20,7 +19,6 @@ Monorepo 核心模块与实机验收闭环已全部完成并合入主干：
 | 路径 | 职责 | 状态 |
 |---|---|---|
 | `packages/wiki-document` | DOCX Parser Python API、CLI、测试和离线 wheelhouse 构建 | 已合入 |
-| `packages/wiki-code-intel` | 多语言（Python/TS/JS/C/C++）固定 Revision 代码图谱、调用链追踪与影响传播 | 已合入 |
 | `packages/wiki-skills` | 聚合入口、五个独立 Skills（`wiki-init`/`ingest`/`query`/`deepquery`/`update`）、Validator 与离线 bundle | 已合入 |
 | `apps/web` | React / FastAPI 工作台、Web Init、系统管理、Reader/Search/Graph、ACP Workers 与 `doctor` | 已合入 |
 

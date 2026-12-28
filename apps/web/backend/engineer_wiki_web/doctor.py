@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 from .agent_runtime import RuntimeConfigError, default_runtime_id, describe_runtimes, get_runtime
-from .code_intel_service import code_intel_available
 from .config import load_config
 from .deepquery_snapshot import PARSER_VERSION
 from .run_store import RunStore, RunStoreError
@@ -72,7 +71,7 @@ def run_doctor(
             details={"version": py_ver},
         ))
 
-    # 2. Monorepo Python packages (DOCX parser & Code Intel)
+    # 2. Monorepo Python packages (DOCX parser)
     if PARSER_VERSION != "unavailable":
         checks.append(_check(
             "document_parser", "ok",
@@ -84,15 +83,6 @@ def run_doctor(
             "document_parser", "warn",
             "engineer-wiki-document 未安装，DOCX 解析不可用",
             action="运行 python apps/web/scripts/install.py 安装共享 DOCX 解析器。",
-        ))
-
-    if code_intel_available():
-        checks.append(_check("code_intel", "ok", "engineer-wiki-code-intel 代码图谱引擎已安装"))
-    else:
-        checks.append(_check(
-            "code_intel", "warn",
-            "engineer-wiki-code-intel 未安装，代码调用链加速不可用",
-            action="运行 python apps/web/scripts/install.py 安装代码图谱引擎。",
         ))
 
     # 3. Git binary

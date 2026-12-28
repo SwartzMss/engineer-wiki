@@ -168,7 +168,7 @@ traecli --sandbox read-only --permission-mode default acp serve
 
 ## 运行边界
 
-Web 和 Worker 通过内置 Local Account Authentication（Argon2id + 服务端 Session + CSRF + KB Role / Raw Grant RBAC）执行多用户权限隔离；支持多 Agent Runtime（`trae-acp`、`claude-acp`、`codex-acp`、`custom-acp`，详见 [部署与运维手册](../../docs/deployment.md)）。DeepQuery 与 Production Worker 同时支持 `search`、`code_intel`（只读代码图谱符号/调用链/影响导航）与 `need_files` 多轮协议。Worker 使用只读沙箱参数并通过 ACP 客户端拒绝额外授权。Prompt 也要求 Agent 不运行 shell / 终端命令，但这只是模型行为约束，不构成操作系统级安全边界。
+Web 和 Worker 通过内置 Local Account Authentication（Argon2id + 服务端 Session + CSRF + KB Role / Raw Grant RBAC）执行多用户权限隔离；支持多 Agent Runtime（`trae-acp`、`claude-acp`、`codex-acp`、`custom-acp`，详见 [部署与运维手册](../../docs/deployment.md)）。DeepQuery 与 Production Worker 支持 `search` 与 `need_files` 多轮协议。Worker 使用只读沙箱参数并通过 ACP 客户端拒绝额外授权。Prompt 也要求 Agent 不运行 shell / 终端命令，但这只是模型行为约束，不构成操作系统级安全边界。
 
 TRAE 实际可访问的目录和网络由本机 CLI、操作系统以及用户配置决定。请核对本机 TRAE 的 MCP、插件和 Hooks，只接入授权给当前 TRAE 账号处理的 Wiki。需要强隔离的环境应另行验证操作系统级文件与网络边界。
 

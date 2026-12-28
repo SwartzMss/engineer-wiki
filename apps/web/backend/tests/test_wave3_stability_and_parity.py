@@ -1,26 +1,13 @@
-"""Wave 3 regression tests: Evidence/Lint parity, Code-Intel batch/accuracy, DOCX merged cells, RunStore & MCP."""
+"""Wave 3 regression tests: Evidence/Lint parity, DOCX merged cells & RunStore fast path."""
 from __future__ import annotations
 
 import importlib.util
 import io
 import sqlite3
-import subprocess
 from pathlib import Path
 
-import pytest
-
-from engineer_wiki_code_intel import (
-    CodeGraphStore,
-    CodeInvestigationSession,
-    SourceRevision,
-    analyze_changed_files_impact,
-    extract_code_graph_from_blobs,
-)
 from engineer_wiki_document import parse_document_bytes
-from engineer_wiki_web.code_intel_service import load_or_build_code_graph
-from engineer_wiki_web.deepquery_snapshot import build_raw_catalog, cleanup_raw_snapshot
 from engineer_wiki_web.markdown_footnotes import fenced_line_mask, footnote_definitions
-from engineer_wiki_web.models import KnowledgeBase, RawSource
 from engineer_wiki_web.run_store import RunStore
 from engineer_wiki_web.snapshot_service import SnapshotService
 
@@ -93,83 +80,6 @@ def test_validate_py_accepts_docx_header_footer_tables_and_rejects_encoded_backs
     codes = [(f["code"], f["message"]) for f in report["findings"]]
     assert not any(code == "INVALID_LOCATOR" and "section:1/header/table:1" in msg for code, msg in codes)
     assert any(code == "INVALID_LOCATOR_PATH" for code, _ in codes)
-
-
-def test_code_intel_locator_encoding_dot_paths_like_escaping_and_caller_cross_file(tmp_path: Path):
-    rev = SourceRevision(
-        source_id="repo",
-        adapter="git",
-        revision="a" * 40,
-        root_path="",
-        is_dirty=False,
-    )
-    assert rev.format_locator("docs/my file.py", 1, 3) == "git.line_range(docs/my%20file.py#L1-L3)"
-
-    blobs = [
-        (".github/helper.py", b"def leaf_fn():\n    return 1\n"),
-        ("pkg/mid.py", b"from .github import helper\ndef mid_fn():\n    return leaf_fn()\n"),
-        ("pkg/top.py", b"def top_fn():\n    return mid_fn()\n"),
-    ]
-    snapshot = extract_code_graph_from_blobs(rev, blobs)
-    db_path = tmp_path / "graph.sqlite3"
-    store = CodeGraphStore(db_path)
-    store.write_snapshot(snapshot, [])
-
-    # LIKE wildcard escaping: '%' should not match all symbols.
-    assert store.find_symbols("%") == []
-    assert len(store.find_symbols("leaf_fn")) == 1
-
-    # Impact preserves leading dot-directories like `.github/helper.py`.
-    impact = analyze_changed_files_impact(store, ["./.github/helper.py"])
-    assert impact["changed_files"] == [".github/helper.py"]
-    assert any(s["qualified_name"] == "leaf_fn" for s in impact["directly_affected_symbols"])
-
-    # Empty root_path never silently resolves to process CWD.
-    session = CodeInvestigationSession(store)
-    assert session.repo_root is None
-    with pytest.raises(FileNotFoundError):
-        session.read_source_evidence("pkg/top.py", 1, 2)
-
-    # Multi-hop callers cross_file checks caller_file != current_node_file (not root_sym).
-    leaf_id = store.find_symbols("leaf_fn")[0]["symbol_id"]
-    chain = session.trace_call_chain(leaf_id, direction="callers", max_depth=4)
-    assert chain["found"] is True
-    assert chain["cross_file_hops"] == len(chain["edges"])
-
-
-def test_code_intel_service_batch_git_reads_and_caches(tmp_path: Path):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    subprocess.run(["git", "init", "-b", "main"], cwd=repo, check=True, capture_output=True)
-    subprocess.run(["git", "config", "user.email", "ci@example.com"], cwd=repo, check=True)
-    subprocess.run(["git", "config", "user.name", "CI"], cwd=repo, check=True)
-    (repo / "src").mkdir()
-    (repo / "src" / "a.py").write_text("def alpha():\n    return 42\n", encoding="utf-8")
-    (repo / "src" / "b.py").write_text("from src.a import alpha\ndef beta():\n    return alpha()\n", encoding="utf-8")
-    subprocess.run(["git", "add", "."], cwd=repo, check=True)
-    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
-
-    kb = KnowledgeBase(
-        knowledge_base_id="demo",
-        display_name="Demo",
-        path="wiki",
-        raw_sources=[RawSource(id="code", adapter="git", location="repo", ref="main")],
-    )
-    catalog_dir = tmp_path / "catalog"
-    state_dir = tmp_path / "state"
-    state_dir.mkdir()
-    catalog = build_raw_catalog(kb, tmp_path, catalog_dir)
-    try:
-        store1, stats1 = load_or_build_code_graph(state_dir, "demo", catalog.sources["code"])
-        assert stats1["cache_hit"] is False
-        assert stats1["files"] == 2
-        assert store1.find_symbols("alpha")
-
-        store2, stats2 = load_or_build_code_graph(state_dir, "demo", catalog.sources["code"])
-        assert stats2["cache_hit"] is True
-        assert store2.find_symbols("beta")
-    finally:
-        cleanup_raw_snapshot(catalog_dir)
 
 
 def test_docx_parser_deduplicates_merged_cells_and_includes_nested_tables():
