@@ -10,7 +10,6 @@
 - `config.yaml` 使用 `extra="forbid"` 严格校验，**不支持未知字段**（架构设计文档中的 `runtime_root` 为后续演进目标，当前不可写入 `config.yaml`）。
 - 所有运行态数据统一持久化在 `<workspace_root>/runtime/`：
   - `runtime/state/runs.sqlite3`：RunStore（当前 schema `v15`）、用户与会话、RBAC、审批与发布记录。
-  - `runtime/state/code-intel/<kb-id>/`：按 Revision 缓存的可重建 SQLite 代码图谱索引（每库 LRU 上限 64 个）。
   - `runtime/artifacts/knowledge-bases/<kb-id>/`：不可变 Published Snapshot、Dependency/Visibility Manifest、Candidate 与四类不可变报告。
   - `runtime/jobs/`、`runtime/indexes/`：隔离生产工作区与版本化搜索索引。
 

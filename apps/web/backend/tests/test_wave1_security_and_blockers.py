@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from engineer_wiki_web import code_intel_service, production_worker
+from engineer_wiki_web import production_worker
 from engineer_wiki_web.acp_client import HostStopUnconfirmed
 from engineer_wiki_web.authorization import AuthorizationDenied, AuthorizationStore, Principal
 from engineer_wiki_web.local_auth import LocalAuthStore
@@ -355,107 +355,6 @@ def test_run_ai_review_does_not_cleanup_or_mask_host_stop_unconfirmed(
 
 
 # ---------------------------------------------------------------------------
-# P0-4: wiki-code-intel handles overloaded symbols, colliding concepts, dot paths
-# ---------------------------------------------------------------------------
-
-
-def test_code_intel_handles_duplicate_symbols_colliding_concepts_and_dot_paths(tmp_path: Path):
-    from engineer_wiki_code_intel import (
-        CodeGraphStore,
-        SourceRevision,
-        discover_concepts,
-        extract_code_graph_from_blobs,
-    )
-
-    rev = SourceRevision(
-        source_id="code",
-        adapter="git",
-        revision="a" * 40,
-        root_path="",
-        is_dirty=False,
-    )
-    blobs = [
-        (
-            "pkg/prop.py",
-            (
-                "FLAG = 1\n"
-                "FLAG = 2\n"
-                "class Box:\n"
-                "    @property\n"
-                "    def value(self):\n"
-                "        return 1\n"
-                "    @value.setter\n"
-                "    def value(self, v):\n"
-                "        self._v = v\n"
-            ).encode("utf-8"),
-        ),
-        (
-            "cpp/overload.cpp",
-            (
-                "int calc(int a) { return a; }\n"
-                "double calc(double a) { return a; }\n"
-            ).encode("utf-8"),
-        ),
-        (
-            "./.github/scripts/check.py",
-            b"def check_ci():\n    return True\n",
-        ),
-        ("模块一/a.py", b"def fn_one():\n    return 1\n"),
-        ("模块二/b.py", b"def fn_two():\n    return 2\n"),
-    ]
-    snapshot = extract_code_graph_from_blobs(rev, blobs)
-    concepts = discover_concepts(snapshot)
-
-    assert len({s.symbol_id for s in snapshot.symbols}) == len(snapshot.symbols)
-    assert len({c.concept_id for c in concepts}) == len(concepts)
-    assert any(f.file_path == ".github/scripts/check.py" for f in snapshot.files)
-
-    db = tmp_path / "graph.sqlite3"
-    store = CodeGraphStore(db)
-    stats = store.write_snapshot(snapshot, concepts)
-    assert stats["symbols"] == len(snapshot.symbols)
-    assert "call_edges_unresolved" in stats
-
-
-def test_code_intel_service_wraps_sqlite_errors_as_code_intel_error(tmp_path: Path, monkeypatch):
-    from engineer_wiki_web.deepquery_snapshot import RawFile, RawSourceCatalog
-
-    fake_file = tmp_path / "a.py"
-    fake_file.write_text("def hello():\n    return 1\n", encoding="utf-8")
-    source = RawSourceCatalog(
-        source_id="src",
-        adapter="filesystem",
-        source_path=tmp_path,
-        revision="sha256:" + "1" * 64,
-        file_count=1,
-        total_bytes=fake_file.stat().st_size,
-        files={
-            "a.py": RawFile(
-                path="a.py",
-                size=fake_file.stat().st_size,
-                sha256="2" * 64,
-            )
-        },
-        requested_ref=None,
-        ref_resolution="filesystem",
-    )
-    monkeypatch.setattr(
-        code_intel_service,
-        "_read_catalogued_source_bytes",
-        lambda *args, **kwargs: (b"def hello():\n    return 1\n", "2" * 64),
-    )
-    monkeypatch.setattr(
-        code_intel_service,
-        "extract_code_graph_from_blobs",
-        lambda *args, **kwargs: (_ for _ in ()).throw(sqlite3.IntegrityError("boom")),
-    )
-    state_dir = tmp_path / "state"
-    state_dir.mkdir()
-    with pytest.raises(code_intel_service.CodeIntelError):
-        code_intel_service.load_or_build_code_graph(state_dir, "demo", source)
-
-
-# ---------------------------------------------------------------------------
 # P0-5 & P1-16: Offline wheelhouse installer & __pycache__ exclusion
 # ---------------------------------------------------------------------------
 
@@ -491,7 +390,7 @@ def test_web_installer_wheelhouse_is_fully_offline_and_skills_skip_parser_and_py
         "--force-skills",
     ])
     assert rc == 0
-    assert len(recorded_pip) >= 3
+    assert len(recorded_pip) >= 2
     for pip_args in recorded_pip:
         assert "--no-index" in pip_args, pip_args
         assert "--find-links" in pip_args, pip_args

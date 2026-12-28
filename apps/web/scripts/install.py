@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install the Monorepo's shared DOCX Parser, Code Intel engine, and Engineer Wiki Web together."""
+"""Install the Monorepo's shared DOCX Parser and Engineer Wiki Web together."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from pathlib import Path
 APP_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = Path(__file__).resolve().parents[3]
 PARSER_ROOT = REPO_ROOT / "packages" / "wiki-document"
-CODE_INTEL_ROOT = REPO_ROOT / "packages" / "wiki-code-intel"
 SKILLS_INSTALLER = REPO_ROOT / "packages" / "wiki-skills" / "scripts" / "install.py"
 
 
@@ -23,7 +22,7 @@ def run_pip(*arguments: str) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Install the shared local DOCX Parser, Code Intel engine, and Engineer Wiki Web "
+            "Install the shared local DOCX Parser and Engineer Wiki Web "
             "into the current Python environment."
         )
     )
@@ -87,9 +86,6 @@ def main(argv: list[str] | None = None) -> int:
     else:
         run_pip("install", *offline_find_links, "--editable", str(PARSER_ROOT))
 
-    if (CODE_INTEL_ROOT / "pyproject.toml").is_file():
-        run_pip("install", "--no-deps", *offline_find_links, "--editable", str(CODE_INTEL_ROOT))
-
     web_requirement = str(APP_ROOT) + ("[dev]" if args.dev else "")
     run_pip("install", *offline_find_links, "--editable", web_requirement)
 
@@ -107,12 +103,10 @@ def main(argv: list[str] | None = None) -> int:
             skills_cmd.append("--force")
         subprocess.run(skills_cmd, check=True)
 
-    print("Engineer Wiki Web, DOCX Parser, and Code Intel engine installed.")
+    print("Engineer Wiki Web and DOCX Parser installed.")
     print("Python environment:", sys.executable)
     print("Web project:", APP_ROOT)
     print("DOCX Parser source:", PARSER_ROOT)
-    if (CODE_INTEL_ROOT / "pyproject.toml").is_file():
-        print("Code Intel source:", CODE_INTEL_ROOT)
     if args.skills_target is not None:
         print("Wiki Skills installed to:", args.skills_target.expanduser().resolve())
     return 0

@@ -243,37 +243,29 @@ async function fixture(page, {
           status: 'changes_detected',
           summary: {
             source_count: 1, changed_source_count: 1, unknown_source_count: 0,
-            affected_page_count: 2, transitive_affected_page_count: 1,
-            unknown_page_count: 0, unaffected_reference_count: 0,
+            affected_page_count: 1,
+            unknown_page_count: 1, unaffected_reference_count: 0,
             line_drift_warning_count: 1, orphan_page_count: 1,
-            needs_revision_bump_page_count: 1, code_intel_enabled: true,
+            needs_revision_bump_page_count: 1,
           },
           sources: [{
             source_id: 'source-a', adapter: 'git', previous_revisions: ['a'.repeat(40)],
             current_revision: 'b'.repeat(40), status: 'changed', changed_file_count: 2,
-            affected_reference_count: 2, transitive_affected_reference_count: 1, unknown_reference_count: 0,
-            code_intel: {
-              status: 'analyzed',
-              directly_affected_symbol_count: 2,
-              propagated_caller_count: 1,
-              propagated_file_count: 1,
-              affected_concepts: [{ concept_id: 'concept:boot', name: 'Startup Core', status: 'verified', matched_files: ['src/entry.py'] }],
-              unindexed_or_unknown_files: ['config/settings.yaml'],
-            },
-            message: '存在直接变更的 Evidence 文件及通过代码调用图传播命中的间接关联 Evidence。',
+            affected_reference_count: 1, unknown_reference_count: 1,
+            message: '至少一条已引用 Evidence 的 Raw 文件发生变化。',
           }],
           pages: [
             {
               path: 'index.md', title: '演示总览', classification: 'raw_derived',
               status: 'affected', freshness: 'stale_direct',
               affected_reference_count: 1, direct_affected_reference_count: 1,
-              transitive_affected_reference_count: 0, unknown_reference_count: 0,
+              unknown_reference_count: 0,
               references: [{
                 page_path: 'index.md', source_id: 'source-a', previous_revision: 'a'.repeat(40),
                 current_revision: 'b'.repeat(40), locator: 'git.line_range(src/boot.py#L1-L2)',
                 raw_path: 'src/boot.py', footnote_id: 'boot',
                 statement_excerpt: '调用 `compute_timeout()` 初始化启动。',
-                status: 'affected', impact_kind: 'direct', propagation_paths: [],
+                status: 'affected', impact_kind: 'direct',
                 line_drift: {
                   status: 'drifted', cited_line_start: 1, cited_line_end: 2, current_total_lines: 20,
                   checked_symbols: ['compute_timeout'], missing_symbols: ['compute_timeout'],
@@ -285,28 +277,24 @@ async function fixture(page, {
             },
             {
               path: 'arch/entry.md', title: '启动入口', classification: 'raw_derived',
-              status: 'affected', freshness: 'stale_transitive',
-              affected_reference_count: 1, direct_affected_reference_count: 0,
-              transitive_affected_reference_count: 1, unknown_reference_count: 0,
+              status: 'unknown', freshness: 'unknown',
+              affected_reference_count: 0, direct_affected_reference_count: 0,
+              unknown_reference_count: 1,
               references: [{
-                page_path: 'arch/entry.md', source_id: 'source-a', previous_revision: 'a'.repeat(40),
-                current_revision: 'b'.repeat(40), locator: 'git.line_range(src/entry.py#L1-L4)',
-                raw_path: 'src/entry.py', footnote_id: 'entry',
-                statement_excerpt: '入口编排调用下游超时计算。',
-                status: 'affected', impact_kind: 'transitive_code_intel',
-                propagation_paths: [{
-                  kind: 'caller', symbol_id: 'src/entry.py::entry_boot', name: 'entry_boot',
-                  distance: 1, call_site_locator: 'git.line_range(src/entry.py#L4-L4)',
-                }],
-                line_drift: { status: 'aligned' },
-                reason: '直接引用的 Raw 文件内容未变，但代码调用图传播显示其调用或导入了本次变更的符号/文件（间接影响）。',
+                page_path: 'arch/entry.md', source_id: 'source-a', previous_revision: null,
+                current_revision: 'b'.repeat(40), locator: null,
+                raw_path: null, footnote_id: null,
+                statement_excerpt: null,
+                status: 'unknown', impact_kind: 'unknown',
+                line_drift: null,
+                reason: '页面声明依赖该 Raw Source，但缺少可定位的 Evidence。',
               }],
             },
           ],
           diagnostics: {
             freshness_counts: {
               fresh: 0, needs_revision_bump: 1, stale_direct: 1,
-              stale_transitive: 1, unknown: 0, untracked: 1,
+              unknown: 1, untracked: 1,
             },
             line_drift_warnings: [{
               page_path: 'index.md', page_title: '演示总览', source_id: 'source-a',
@@ -628,14 +616,12 @@ async function fixture(page, {
           file_count: 14,
           total_bytes: 20480,
           docx_count: 1,
-          code_intel_file_count: 9,
           unsupported_formats: [{ extension: '.pdf', count: 1, sample_paths: ['docs/spec.pdf'] }],
           message: '来源已就绪，已轻量固定当前版本。',
         }],
         capabilities: {
           git: { available: true, needed: true, message: 'Git 可用' },
           document_parser: { available: true, version: '1', needed: true, message: 'DOCX 解析器已就绪' },
-          code_intel: { available: true, needed: true, message: '代码图谱引擎已就绪' },
           skills: {
             'wiki-ingest': { status: 'available', installed: true, message: '已发现' },
             'wiki-update': { status: 'available', installed: true, message: '已发现' },
@@ -853,22 +839,14 @@ test('Raw Revision impact analysis submits only selected pages as a new Update J
   await expect(page.getByText(/Update Job · job_/)).toBeVisible();
 });
 
-test('Raw Revision impact visualizes transitive code-intel propagation, line drift, filters, and staleness diagnostics', async ({ page }) => {
+test('Raw Revision impact visualizes line drift, filters, and staleness diagnostics', async ({ page }) => {
   await fixture(page, { richImpact: true });
   await page.goto('/?kb=demo&tab=impact');
-
-  await expect(page.locator('.raw-impact-code-intel')).toContainText('代码图谱已分析');
-  await expect(page.locator('.raw-impact-code-intel')).toContainText('Startup Core');
-  await expect(page.locator('.raw-impact-code-intel')).toContainText('config/settings.yaml');
-
-  const transitivePage = page.locator('.raw-impact-page').filter({ hasText: '启动入口' });
-  await expect(transitivePage).toContainText('调用链间接影响');
-  await expect(transitivePage.locator('.raw-impact-propagation')).toContainText('调用方 entry_boot · 1 跳');
 
   const directPage = page.locator('.raw-impact-page').filter({ hasText: '演示总览' });
   await expect(directPage).toContainText('符号行号漂移 (+16行)');
 
-  await page.getByRole('tab', { name: /调用链间接影响/ }).click();
+  await page.getByRole('tab', { name: /影响未知/ }).click();
   await expect(page.locator('.raw-impact-page')).toHaveCount(1);
   await expect(page.locator('.raw-impact-page')).toContainText('启动入口');
 

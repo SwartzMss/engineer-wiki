@@ -10,7 +10,6 @@ on:
       - ".github/workflows/wiki-web.yml"
       - "apps/web/**"
       - "packages/wiki-document/**"
-      - "packages/wiki-code-intel/**"
       - "packages/wiki-skills/**"
       - "tests/fixtures/engineering-wiki-sample/**"
   pull_request:
@@ -21,7 +20,6 @@ on:
       - ".github/workflows/wiki-web.yml"
       - "apps/web/**"
       - "packages/wiki-document/**"
-      - "packages/wiki-code-intel/**"
       - "packages/wiki-skills/**"
       - "tests/fixtures/engineering-wiki-sample/**"
   workflow_dispatch:
@@ -46,11 +44,8 @@ jobs:
           cache-dependency-path: |
             apps/web/pyproject.toml
             packages/wiki-document/pyproject.toml
-            packages/wiki-code-intel/pyproject.toml
       - name: Install Web and shared Parser
         run: python apps/web/scripts/install.py --dev
-      - name: Run code-intel package tests
-        run: python -m pytest -q packages/wiki-code-intel/tests
       - name: Run backend tests
         run: python -m pytest -q apps/web/backend/tests
 
