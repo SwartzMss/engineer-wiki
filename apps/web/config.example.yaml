@@ -9,7 +9,7 @@ knowledge_bases:
     display_name: 演示工程知识库
     # 相对于 workspace_root；若为空或尚不存在，可在 Web 端使用「一键初始化知识库」冷启动。
     path: apps/web/examples/wiki
-    # 可选：显式白名单登记允许 DeepQuery / Ingest / Update / MCP 读取的原始工程来源。
+    # 可选：显式白名单登记允许 DeepQuery / Ingest / Update 读取的原始工程来源。
     # 注意：即使是系统管理员，也需要在 Web「系统管理」中为账号显式授予 raw.read 权限后才可访问来源。
     # raw_sources:
     #   - id: main-repo
@@ -20,3 +20,23 @@ knowledge_bases:
     #   - id: design-docs
     #     adapter: filesystem
     #     location: raw/design-docs
+    #
+    # 可选：显式白名单挂载外部只读 MCP Server（例如 multi-repo 代码检索/调用链导航 MCP）。
+    # 仅在用户通过 raw.read 鉴权后挂载给 DeepQueryWorker 与 ProductionWorker；绝不挂给 QueryWorker 或 AI Review。
+    # mcp_servers:
+    #   - name: multi-repo
+    #     transport: stdio
+    #     command: python
+    #     args: ["-B", "/path/to/multi-repo-mcp/server.py"]
+    #     # 优先通过 env_vars 从宿主机环境变量注入密钥，避免把 Token 写进 config.yaml
+    #     # env_vars: ["MULTI_REPO_TOKEN"]
+    #     # 若 ACP 运行时对 MCP 工具触发权限回调，仅对以下只读工具名放行 allow_once（shell/edit/delete 永远拒绝）
+    #     allowed_tools: ["repo_map", "search_symbol", "trace_callers"]
+    #     description: "多仓库代码搜索、符号定义与调用链导航（只读）"
+    #   # HTTP / SSE 示例：
+    #   # - name: multi-repo-http
+    #   #   transport: http
+    #   #   url: https://multi-repo-mcp.internal/mcp
+    #   #   env_headers:
+    #   #     Authorization: MULTI_REPO_MCP_AUTH
+    #   #   allowed_tools: ["repo_map", "search_symbol"]

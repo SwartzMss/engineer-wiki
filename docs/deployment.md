@@ -30,11 +30,44 @@
 
 ---
 
-## 3. 生产 HTTPS 反向代理部署
+## 3. 挂载外部只读 MCP Server（例如 multi-repo 代码导航）
+
+可在 `apps/web/config.yaml` 的每个知识库下通过 `mcp_servers` 显式白名单挂载外部只读 MCP Server（支持 `stdio`、`http`、`sse`，每库最多 8 个），供 **DeepQueryWorker** 和 **ProductionWorker** 的 ACP 会话做跨仓代码搜索、符号定义与调用链导航：
+
+```yaml
+knowledge_bases:
+  - knowledge_base_id: platform
+    display_name: 平台工程知识库
+    path: knowledge/platform
+    raw_sources:
+      - id: main-repo
+        adapter: git
+        location: D:/repos/main-repo
+        ref: main
+    mcp_servers:
+      - name: multi-repo
+        transport: stdio
+        command: python
+        args: ["-B", "/path/to/multi-repo-mcp/server.py"]
+        env_vars: ["MULTI_REPO_TOKEN"]
+        allowed_tools: ["repo_map", "search_symbol", "trace_callers"]
+        description: "多仓库代码搜索与符号调用链导航（只读）"
+```
+
+安全与隔离边界：
+- **最小挂载范围**：仅在用户通过 `raw.read` 授权校验后挂载给 `DeepQueryWorker` 与 `ProductionWorker`，**绝不挂载给 Wiki-only `QueryWorker` 或独立 `AI Review`**。
+- **密钥隔离**：敏感凭据通过 `env_vars`（stdio）或 `env_headers`（http/sse）从宿主机环境变量按需读取，不写入 Prompt，也不会通过 `/api/v1/knowledge-bases` 返回给浏览器。
+- **严格只读权限放行**：`allowed_tools` 仅对 `read` / `search` / `fetch` / `other` 类型工具生效且只授 `allow_once`；任何 `execute` / `edit` / `delete` / `move` / `switch_mode` 权限请求一律拒绝。
+- **证据核验不变**：外部 MCP 返回结果仅作定位导航，不可直接充当 Evidence / Citation；最终引用仍通过 `need_files` 与现有 Evidence Contract 核验。
+- 运行 `engineer-wiki-doctor` 会自动检查已配置 MCP Server 的命令是否存在以及 `env_vars` / `env_headers` 环境变量是否已设置。
+
+---
+
+## 4. 生产 HTTPS 反向代理部署
 
 生产多人环境必须通过 HTTPS 反向代理暴露服务（启用 `__Host-` Secure Cookie），避免明文 HTTP 传输凭据与会话 Cookie。
 
-### 3.1 构建前端并单端口运行 API
+### 4.1 构建前端并单端口运行 API
 
 ```bash
 # 1. 构建前端静态产物
@@ -57,7 +90,7 @@ engineer-wiki-production-worker
 
 > **提示**：开发或单机试用可直接使用一键启动器：`engineer-wiki-launch --serve-dist --api-port 8000`（纯阅读模式可加 `--web-only`；非 TRAE 运行时可加 `--runtime claude-acp` 或 `--skip-probe`）。
 
-### 3.2 Caddy 反向代理示例（自动 HTTPS）
+### 4.2 Caddy 反向代理示例（自动 HTTPS）
 
 ```caddyfile
 wiki.example.internal {
@@ -69,7 +102,7 @@ wiki.example.internal {
 }
 ```
 
-### 3.3 Nginx 反向代理示例
+### 4.3 Nginx 反向代理示例
 
 ```nginx
 server {
@@ -92,15 +125,15 @@ server {
 
 ---
 
-## 4. 升级检查清单与常见错误码排障
+## 5. 升级检查清单与常见错误码排障
 
-### 4.1 版本升级前必做
+### 5.1 版本升级前必做
 
 1. **停止全部进程**（Web API + Query / DeepQuery / Production Workers）。
 2. **离线备份 SQLite 与 Artifacts**：可使用 `python apps/web/scripts/field_acceptance_helper.py rehearse-backup --database <runs.sqlite3> --backup-out <backup.sqlite3>` 验证一致性备份。
 3. 更新代码与依赖后运行 `engineer-wiki-doctor`，确认 schema 与配置全部 `OK` 后再重启服务。
 
-### 4.2 常见错误码速查
+### 5.2 常见错误码速查
 
 | 错误码 / 现象 | 原因 | 处理方式 |
 |---|---|---|

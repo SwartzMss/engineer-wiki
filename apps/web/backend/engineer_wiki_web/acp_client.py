@@ -16,6 +16,11 @@ from acp.schema import (
     TextContentBlock,
 )
 
+from .acp_mcp import (
+    McpServerConfigError,
+    is_tool_call_allowed,
+    validate_agent_mcp_capabilities,
+)
 from .acp_process import AgentProcess, HostStopUnconfirmed, SessionPersistenceError
 
 MAX_TURN_TEXT = 512 * 1024
@@ -150,8 +155,9 @@ def answer_preview(text: str) -> str:
 
 
 class WikiClient(Client):
-    def __init__(self, on_preview=None):
+    def __init__(self, on_preview=None, *, allowed_mcp_tools: frozenset[str] | None = None):
         self.on_preview = on_preview
+        self.allowed_mcp_tools = allowed_mcp_tools or frozenset()
         self.preview_at = 0.0
         self.last_preview = ""
         self.session_id = None
@@ -175,6 +181,17 @@ class WikiClient(Client):
         self.preview_at = now
 
     async def request_permission(self, session_id, tool_call, options, **kwargs):
+        if is_tool_call_allowed(tool_call, self.allowed_mcp_tools):
+            for option in options or []:
+                option_id = getattr(option, "option_id", None)
+                if (
+                    getattr(option, "kind", None) == "allow_once"
+                    and isinstance(option_id, str)
+                    and option_id
+                ):
+                    return RequestPermissionResponse(
+                        outcome=AllowedOutcome(option_id=option_id)
+                    )
         self.permission_denied = True
         # Prefer a one-time rejection; use a persistent rejection only when that
         # is the only rejection option exposed by the Agent.
@@ -259,8 +276,9 @@ async def _request(awaitable, *, checkpoint, deadline, owner, client, stderr_tas
 
 async def run_turn(command, *, workspace, env, prompt, checkpoint, timeout,
                    expected_session=None, on_preview=None, on_process_started=None,
-                   on_process_stopped=None):
-    client = WikiClient(on_preview)
+                   on_process_stopped=None, mcp_servers=None, allowed_mcp_tools=None):
+    client = WikiClient(on_preview, allowed_mcp_tools=allowed_mcp_tools)
+    session_mcp_servers = list(mcp_servers or ())
     deadline = time.monotonic() + timeout
     checkpoint()
     try:
@@ -292,13 +310,27 @@ async def run_turn(command, *, workspace, env, prompt, checkpoint, timeout,
         capabilities = init.model_dump(mode="json", by_alias=True).get("agentCapabilities") or {}
         if not capabilities.get("loadSession"):
             raise AcpFailure("TRAE ACP 不支持 session/load，不能建立可恢复会话")
+        try:
+            validate_agent_mcp_capabilities(capabilities, session_mcp_servers)
+        except McpServerConfigError as error:
+            raise AcpFailure(str(error)) from error
         if expected_session:
             phase = "session/load"
             client.session_id = expected_session
-            await request(conn.load_session(session_id=expected_session, cwd=workspace, mcp_servers=[]), setup=True)
+            await request(
+                conn.load_session(
+                    session_id=expected_session,
+                    cwd=workspace,
+                    mcp_servers=session_mcp_servers,
+                ),
+                setup=True,
+            )
         else:
             phase = "session/new"
-            session = await request(conn.new_session(cwd=workspace, mcp_servers=[]), setup=True)
+            session = await request(
+                conn.new_session(cwd=workspace, mcp_servers=session_mcp_servers),
+                setup=True,
+            )
             if (not isinstance(session.session_id, str) or not 0 < len(session.session_id) <= 1024
                     or any(ord(ch) < 32 for ch in session.session_id)):
                 raise AcpFailure("ACP Session ID 无效")

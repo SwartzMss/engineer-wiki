@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .acp_mcp import check_mcp_server_readiness
 from .agent_runtime import RuntimeConfigError, default_runtime_id, describe_runtimes, get_runtime
 from .config import load_config
 from .deepquery_snapshot import PARSER_VERSION
@@ -290,6 +291,31 @@ def run_doctor(
                     action="请在 Web 工作台「配置状态」或 config.yaml 中修正对应路径与 Raw Source。",
                     details={"knowledge_bases": invalid_kbs},
                 ))
+
+            configured_mcp = [
+                (kb.knowledge_base_id, server)
+                for kb in config_result.config.knowledge_bases
+                for server in kb.mcp_servers
+            ]
+            if configured_mcp:
+                mcp_issues: list[str] = []
+                for kb_id, server in configured_mcp:
+                    for issue in check_mcp_server_readiness(server):
+                        mcp_issues.append(f"{kb_id}/{server.name}: {issue}")
+                if mcp_issues:
+                    checks.append(_check(
+                        "mcp_servers", "warn",
+                        f"已配置 {len(configured_mcp)} 个外部只读 MCP Server，其中 {len(mcp_issues)} 项未就绪："
+                        + "；".join(mcp_issues[:5]),
+                        action="请检查外部 MCP Server 可执行文件路径及宿主机环境变量配置。",
+                        details={"count": len(configured_mcp), "issues": mcp_issues},
+                    ))
+                else:
+                    checks.append(_check(
+                        "mcp_servers", "ok",
+                        f"已配置 {len(configured_mcp)} 个外部只读 MCP Server，命令与环境变量均就绪",
+                        details={"count": len(configured_mcp)},
+                    ))
             if unimported_kbs:
                 checks.append(_check(
                     "knowledge_bases", "warn",
