@@ -10,7 +10,7 @@ Monorepo 核心模块与实机验收闭环已全部完成并合入主干：
 
 - **全链路治理闭环**：本地账号与 RBAC/Raw 授权（含 Web「系统管理」面板）→ Web 一键 Init → Production Worker（Ingest / Update）→ 确定性 Lint + 来源核验 + 只读 AI Review → 审核中心审批 → 原子发布与回滚。
 - **知识健康与影响诊断**：Raw Revision 变更影响分析、行号漂移检测与建议行号、页面新鲜度分类、孤儿页面发现，并支持一键发起定向 Update。
-- **多 Agent Runtime 支持**：内置 `trae-acp` / `claude-acp` / `codex-acp` / `custom-acp` 可插拔 ACP v1 运行时注册表。
+- **多 Agent Runtime 与外部只读 MCP 挂载**：内置 `trae-acp` / `claude-acp` / `codex-acp` / `custom-acp` 可插拔 ACP v1 运行时注册表；支持按知识库在 `config.yaml` 中声明白名单外部只读 MCP Server（如 `multi-repo` 跨仓代码导航），仅在 DeepQuery / Production 会话中挂载，严格隔离纯 Wiki 问答与只读 AI Review。
 
 当前 RunStore schema：`v15`。升级前请先阅读[迁移与备份要求](docs/data-contracts.md#runstore-迁移)。
 

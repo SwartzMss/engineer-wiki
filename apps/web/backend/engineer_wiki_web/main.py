@@ -140,6 +140,7 @@ def list_knowledge_bases(principal: Principal = Depends(_principal_dependency)) 
         if not acl.has_kb_permission(principal, knowledge_base_id, "kb.read"):
             continue
         visible_knowledge_base = dict(knowledge_base)
+        visible_knowledge_base.pop("mcp_servers", None)
         visible_knowledge_base["raw_sources"] = [
             source for source in knowledge_base.get("raw_sources", [])
             if isinstance(source, dict)
@@ -180,6 +181,7 @@ def get_knowledge_base(
         if entry["knowledge_base"]["knowledge_base_id"] == knowledge_base_id:
             _require_kb_permission(principal, knowledge_base_id)
             knowledge_base = dict(entry["knowledge_base"])
+            knowledge_base.pop("mcp_servers", None)
             acl = _authorization_store()
             knowledge_base["raw_sources"] = [
                 source for source in knowledge_base.get("raw_sources", [])
